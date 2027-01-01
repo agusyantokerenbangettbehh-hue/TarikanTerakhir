@@ -684,7 +684,7 @@ const DEFAULTS={volume:80,sens:8,bright:100,mode:'auto',voice:'1'};
 let settings={...DEFAULTS};
 try{Object.assign(settings,JSON.parse(localStorage.getItem('tt-settings')))}catch(e){}
 const Input={held:{},yaw:0,pitch:0,playing:false,px:-1,py:-1};
-const KEYS={KeyW:'gas',KeyS:'brake',KeyX:'reverse',KeyA:'left',KeyD:'right',KeyE:'interact',Space:'engine',ShiftLeft:'run',ShiftRight:'run'};
+const KEYS={KeyW:'gas',ArrowUp:'gas',KeyS:'brake',ArrowDown:'brake',KeyA:'left',ArrowLeft:'left',KeyD:'right',ArrowRight:'right',KeyE:'interact',Space:'engine',ShiftLeft:'run',ShiftRight:'run'};
 function applyMode(detected){
   const pc=settings.mode==='pc'||(settings.mode==='auto'&&(detected??matchMedia('(pointer:fine)').matches));
   document.body.classList.toggle('pc',pc);
@@ -958,14 +958,36 @@ const World=(()=>{
     glbDoorPen=glbCab.getObjectByName('Pintu_Penumpang');
     glbDoorSup=glbCab.getObjectByName('Pintu_Supir');
     glbWheels=['Roda_Depan_Kiri','Roda_Depan_Kanan','Roda_Belakang_Kiri','Roda_Belakang_Kanan'].map(n=>glbCab.getObjectByName(n)).filter(Boolean);
+    glbWheels.forEach((rw,i)=>{if(i<2)rw.rotation.order='YXZ'});
     fallbackCab.visible=false;
     car.add(glbCab);
-    camBaseX=0.43;camBaseY=1.56;cam.position.set(camBaseX,camBaseY,-0.52);
+    camBaseX=0.43;camBaseY=1.56;camBaseZ=-0.52;cam.position.set(camBaseX,camBaseY,camBaseZ);
     if(glbSetir){const wp=new THREE.Vector3();glbSetir.getWorldPosition(wp);car.worldToLocal(wp);driverHands.position.set(wp.x,wp.y,wp.z+0.02);driverHands.rotation.x=glbSetir.rotation.x+0.12;}
   }
   Assets.onReady(attachAngkotGLB);
   const lamp=new THREE.SpotLight(0xfff0c0,1.6,45,0.55,0.5);lamp.position.set(0,1,-1.5);lamp.target.position.set(0,0,-18);car.add(lamp,lamp.target);
-  let van=null,parkX=0,walked=0;let speed=0,target=null,garage=null,rider=null;
+  let van=null,parkX=0,walked=0;let speed=0,prevSpeed=0,target=null,garage=null,rider=null;
+  let targetArrow=null,targetRing=null,targetArrowBaseY=2.8;
+  let steerAngle=0,carYaw=0,carRoll=0,latVel=0;
+  let camLagYaw=0,camLagRoll=0,camLagX=0,camLagZ=0,camLagPitch=0,camPrevCarYaw=0,camPrevCarX=-1.8;
+  function makeDropArrow(colorHex,baseY){
+    const g=new THREE.Group();
+    g.position.set(0,baseY,0);
+    const matArrow=new THREE.MeshStandardMaterial({color:colorHex,emissive:colorHex,emissiveIntensity:1.15,roughness:0.25,metalness:0.15});
+    const shaft=new THREE.Mesh(new THREE.CylinderGeometry(0.14,0.14,0.88,12),matArrow);
+    shaft.position.y=0.72;
+    const head=new THREE.Mesh(new THREE.ConeGeometry(0.46,0.82,16),matArrow);
+    head.rotation.x=Math.PI;
+    head.position.y=0;
+    const glow=new THREE.PointLight(colorHex,1.35,9);
+    glow.position.y=0.15;
+    g.add(shaft,head,glow);
+    const ringMat=new THREE.MeshBasicMaterial({color:colorHex,transparent:true,opacity:0.78,side:THREE.DoubleSide,depthWrite:false});
+    const ring=new THREE.Mesh(new THREE.RingGeometry(0.95,1.32,32),ringMat);
+    ring.rotation.x=-Math.PI/2;
+    ring.position.y=0.06;
+    return{arrow:g,ring};
+  }
   // NPC 3D artikulasi penuh (kepala, rambut/hijab/peci, leher, badan, lengan+tangan, kaki+sepatu)
   const skinMat=new THREE.MeshStandardMaterial({color:0xc69470,roughness:0.78,metalness:0.0});
   const hairMat=new THREE.MeshStandardMaterial({color:0x171412,roughness:0.9,metalness:0.0});
@@ -1059,46 +1081,80 @@ const World=(()=>{
   driverHands.rotation.x=-0.52;
   car.add(driverHands);
 
-  // Entitas jumpscare 3D asli (bukan gambar 2D!) yang menerjang ke kaca depan
+  // Entitas jumpscare 3D asli berdetail tinggi + animasi penuh (bukan gambar 2D statis!)
   const jsGroup=new THREE.Group();jsGroup.visible=false;cam.add(jsGroup);
-  const jsSkin=new THREE.MeshStandardMaterial({color:0xb8c2ba,roughness:0.65,metalness:0.0,emissive:0x1a0808,emissiveIntensity:0.3});
-  const jsHair=new THREE.MeshStandardMaterial({color:0x050507,roughness:0.95});
-  const jsFace=new THREE.Mesh(new THREE.SphereGeometry(0.28,16,14),jsSkin);jsFace.scale.set(0.86,1.22,0.88);jsGroup.add(jsFace);
+  const jsSkin=new THREE.MeshStandardMaterial({color:0x9ea89e,roughness:0.72,metalness:0.05,emissive:0x220406,emissiveIntensity:0.45});
+  const jsBlood=new THREE.MeshStandardMaterial({color:0x6e060a,roughness:0.22,metalness:0.15,emissive:0x380204,emissiveIntensity:0.6});
+  const jsHair=new THREE.MeshStandardMaterial({color:0x040406,roughness:0.96});
+  const jsHead=new THREE.Group();jsGroup.add(jsHead);
+  const jsFace=new THREE.Mesh(new THREE.SphereGeometry(0.28,22,18),jsSkin);jsFace.scale.set(0.84,1.24,0.88);jsHead.add(jsFace);
+  // Tulang pipi & rahang cekung
   for(const s of[-1,1]){
-    const sock=new THREE.Mesh(new THREE.SphereGeometry(0.075,10,8),new THREE.MeshBasicMaterial({color:0x030001}));
-    sock.position.set(s*0.105,0.07,0.205);jsGroup.add(sock);
-    const glow=new THREE.Mesh(new THREE.SphereGeometry(0.018,8,6),new THREE.MeshBasicMaterial({color:0xfff6e8}));
-    glow.position.set(s*0.105,0.07,0.272);jsGroup.add(glow);
-    // Rambut kusut panjang kiri/kanan
-    const lock=new THREE.Mesh(new THREE.CylinderGeometry(0.08,0.12,0.95,8),jsHair);
-    lock.position.set(s*0.25,-0.08,0.04);lock.rotation.z=s*0.12;jsGroup.add(lock);
-    // Tangan pucat menjangkau ke layar
-    const claw=new THREE.Group();claw.position.set(s*0.36,-0.16,0.22);
-    const cp=new THREE.Mesh(new THREE.SphereGeometry(0.075,8,8),jsSkin);cp.scale.set(0.9,1.15,0.5);claw.add(cp);
-    for(let fi=0;fi<4;fi++){
-      const fg=new THREE.Mesh(new THREE.CylinderGeometry(0.012,0.008,0.16,6),jsSkin);
-      fg.position.set((fi-1.5)*0.032,0.09,0.03);fg.rotation.x=0.35;claw.add(fg);
+    const cheek=new THREE.Mesh(new THREE.SphereGeometry(0.11,12,10),jsSkin);cheek.scale.set(0.85,0.65,0.6);cheek.position.set(s*0.14,-0.04,0.18);jsHead.add(cheek);
+    const sock=new THREE.Mesh(new THREE.SphereGeometry(0.082,12,10),new THREE.MeshBasicMaterial({color:0x020001}));sock.position.set(s*0.102,0.075,0.195);jsHead.add(sock);
+    const glow=new THREE.Mesh(new THREE.SphereGeometry(0.022,10,8),new THREE.MeshBasicMaterial({color:0xffece0}));glow.position.set(s*0.102,0.075,0.268);jsHead.add(glow);
+    // Tetes darah dari mata
+    const tear=new THREE.Mesh(new THREE.CylinderGeometry(0.014,0.006,0.26,8),jsBlood);tear.position.set(s*0.105,-0.06,0.238);tear.rotation.x=0.14;jsHead.add(tear);
+  }
+  const jsClaws=[];
+  const jsHairLocks=[];
+  for(const s of[-1,1]){
+    for(let h=0;h<3;h++){
+      const lock=new THREE.Mesh(new THREE.CylinderGeometry(0.055+h*0.01,0.095,0.92+h*0.12,8),jsHair);
+      lock.position.set(s*(0.19+h*0.055),-0.08-h*0.06,0.04-h*0.04);lock.rotation.z=s*(0.10+h*0.08);
+      jsHead.add(lock);jsHairLocks.push({m:lock,s,h});
     }
-    claw.rotation.set(-0.25,s*0.3,s*-0.22);jsGroup.add(claw);
+    const claw=new THREE.Group();claw.position.set(s*0.38,-0.22,0.24);
+    const cp=new THREE.Mesh(new THREE.SphereGeometry(0.08,10,8),jsSkin);cp.scale.set(0.88,1.18,0.48);claw.add(cp);
+    for(let fi=0;fi<5;fi++){
+      const fg=new THREE.Mesh(new THREE.CylinderGeometry(0.013,0.007,0.19,7),fi%2?jsBlood:jsSkin);
+      fg.position.set((fi-2)*0.032,0.10,0.035);fg.rotation.x=0.38;claw.add(fg);
+    }
+    claw.rotation.set(-0.22,s*0.32,s*-0.24);jsGroup.add(claw);jsClaws.push({g:claw,s});
   }
-  const jsTopHair=new THREE.Mesh(new THREE.SphereGeometry(0.30,14,10,0,Math.PI*2,0,Math.PI*0.58),jsHair);jsTopHair.position.set(0,0.06,-0.02);jsGroup.add(jsTopHair);
-  const jsJaw=new THREE.Mesh(new THREE.CylinderGeometry(0.11,0.08,0.22,10),new THREE.MeshBasicMaterial({color:0x0c0002}));jsJaw.position.set(0,-0.17,0.19);jsGroup.add(jsJaw);
-  for(let ti=-3;ti<=3;ti++){
-    const th=new THREE.Mesh(new THREE.ConeGeometry(0.016,0.055,5),new THREE.MeshBasicMaterial({color:0xd8d0b8}));
-    th.position.set(ti*0.028,-0.09,0.25);th.rotation.x=Math.PI;jsGroup.add(th);
+  const jsTopHair=new THREE.Mesh(new THREE.SphereGeometry(0.305,16,12,0,Math.PI*2,0,Math.PI*0.6),jsHair);jsTopHair.position.set(0,0.065,-0.02);jsHead.add(jsTopHair);
+  const jsJaw=new THREE.Mesh(new THREE.CylinderGeometry(0.115,0.075,0.25,12),new THREE.MeshBasicMaterial({color:0x0a0002}));jsJaw.position.set(0,-0.17,0.19);jsHead.add(jsJaw);
+  const jsMouthBlood=new THREE.Mesh(new THREE.SphereGeometry(0.09,10,8),jsBlood);jsMouthBlood.scale.set(1.25,0.55,0.45);jsMouthBlood.position.set(0,-0.24,0.22);jsHead.add(jsMouthBlood);
+  for(let ti=-4;ti<=4;ti++){
+    const th=new THREE.Mesh(new THREE.ConeGeometry(0.015,0.062,5),new THREE.MeshBasicMaterial({color:0xdcd2b4}));
+    th.position.set(ti*0.024,-0.092,0.248);th.rotation.x=Math.PI;jsHead.add(th);
+    const bl=new THREE.Mesh(new THREE.ConeGeometry(0.013,0.05,5),new THREE.MeshBasicMaterial({color:0xd4cbb0}));
+    bl.position.set(ti*0.022,-0.23,0.245);jsHead.add(bl);
   }
-  const jsLight=new THREE.PointLight(0xff2a20,0,6);jsLight.position.set(0,0.08,-0.25);cam.add(jsLight);
+  // Varian Kaki 3D pucat berdarah menggantung dari atas kaca
+  const jsFeet=new THREE.Group();jsFeet.visible=false;cam.add(jsFeet);
+  for(const s of[-1,1]){
+    const leg=new THREE.Mesh(new THREE.CylinderGeometry(0.085,0.068,0.85,12),jsSkin);leg.position.set(s*0.18,0.38,-1.05);jsFeet.add(leg);
+    const foot=new THREE.Mesh(new THREE.SphereGeometry(0.095,12,10),jsSkin);foot.scale.set(0.85,0.55,1.65);foot.position.set(s*0.18,-0.02,-0.98);jsFeet.add(foot);
+    const bstain=new THREE.Mesh(new THREE.SphereGeometry(0.088,10,8),jsBlood);bstain.scale.set(1.0,0.45,1.0);bstain.position.set(s*0.18,0.14,-0.99);jsFeet.add(bstain);
+  }
+  // Varian Tangan 3D menjangkau dari kolong kursi ke lensa kamera
+  const jsGrab=new THREE.Group();jsGrab.visible=false;cam.add(jsGrab);
+  for(const s of[-1,1]){
+    const arm=new THREE.Mesh(new THREE.CylinderGeometry(0.055,0.075,0.85,10),jsSkin);arm.position.set(s*0.26,-0.32,-0.82);arm.rotation.set(0.85,0,s*-0.22);jsGrab.add(arm);
+    const palm=new THREE.Mesh(new THREE.SphereGeometry(0.095,10,8),jsSkin);palm.scale.set(0.95,1.15,0.45);palm.position.set(s*0.16,-0.04,-0.55);jsGrab.add(palm);
+    for(let fi=0;fi<5;fi++){
+      const fg=new THREE.Mesh(new THREE.CylinderGeometry(0.015,0.008,0.22,6),fi===2||fi===4?jsBlood:jsSkin);
+      fg.position.set(s*0.16+(fi-2)*0.036,0.10,-0.52);fg.rotation.x=0.45;jsGrab.add(fg);
+    }
+  }
+  const jsLight=new THREE.PointLight(0xff1e18,0,8);jsLight.position.set(0,0.10,-0.22);cam.add(jsLight);
   let jsTimer=0,jsDur=0,jsKind='';
-  function triggerJs3D(kind,dur=1.6){
-    jsKind=kind;jsDur=dur;jsTimer=dur;jsGroup.visible=true;
-    jsGroup.position.set(0,-0.02,-2.4);
-    jsLight.intensity=6.5;shakeAmt=Math.max(shakeAmt,1.9);
+  function triggerJs3D(kind,dur=1.75){
+    jsKind=kind;jsDur=dur;jsTimer=dur;
+    jsGroup.visible=(kind==='muka');
+    jsFeet.visible=(kind==='kaki');
+    jsGrab.visible=(kind==='tangan');
+    jsGroup.position.set(0,-0.02,-2.6);
+    jsFeet.position.set(0,0.72,-0.15);
+    jsGrab.position.set(0,-0.58,-0.25);
+    jsLight.intensity=8.0;shakeAmt=Math.max(shakeAmt,3.2);
   }
   const drops=new Float32Array(900);for(let i=0;i<900;i+=3){drops[i]=Math.random()*16-8;drops[i+1]=Math.random()*6;drops[i+2]=-Math.random()*20-1}
   const dg=new THREE.BufferGeometry();dg.setAttribute('position',new THREE.BufferAttribute(drops,3));
   const rain=new THREE.Points(dg,new THREE.PointsMaterial({color:0x8fb4d0,size:0.05}));rain.visible=false;car.add(rain);
   const wipers=[-0.55,0.55].map(x=>{const p=new THREE.Group();p.position.set(x,1.2,-1.15);box(0.02,0.55,0.02,0x222222,0,0.28,0,p);p.visible=false;car.add(p);return p});
-  let clock=0,camBaseX=0.45,camBaseY=1.55;const camWorldTmp=new THREE.Vector3();
+  let clock=0,camBaseX=0.45,camBaseY=1.55,camBaseZ=0;const camWorldTmp=new THREE.Vector3();
   function parka(){const g=person(0x2458c8);box(0.35,0.5,0.25,0x3a3a28,0,0.95,-0.3,g);return g}
   function beringin(){const g=new THREE.Group();g.add(parka());if(Assets.db.beringin){const b=Assets.db.beringin.clone();b.position.set(-2.0,0,0);b.rotation.y=Math.PI/2;g.add(b);return g}box(0.9,5,0.9,0x2a1d12,-2.2,2.5,0,g);
     for(const[x,y,r]of[[-2.2,5.6,2.2],[-0.9,4.8,1.3],[-3.6,4.6,1.4]]){const m=new THREE.Mesh(scCanopy,new THREE.MeshLambertMaterial({color:0xffffff,map:noiseTex(0x0f2a19,20,128,10,1,1)}));m.scale.set(r,r*0.78,r);m.position.set(x,y,0);g.add(m)}
@@ -1526,14 +1582,20 @@ const World=(()=>{
   function resize(){r.setSize(innerWidth,innerHeight,false);cam.aspect=innerWidth/innerHeight;cam.updateProjectionMatrix();resizeRT(innerWidth,innerHeight)}
   addEventListener('resize',resize);resize();
   return{
-    reset(){stopFlicker();if(crossObj){scene.remove(crossObj);crossObj=null}this.foot(false);speed=0;travel=0;turn=null;scenery.clearSign();this.power(true);this.clear();if(garage)scene.remove(garage);garage=makeGarage();car.position.x=-1.8;Input.yaw=Input.pitch=0},
+    reset(){stopFlicker();if(crossObj){scene.remove(crossObj);crossObj=null}this.foot(false);speed=0;prevSpeed=0;travel=0;turn=null;steerAngle=0;carYaw=0;carRoll=0;latVel=0;camLagYaw=0;camLagRoll=0;camLagX=0;camLagZ=0;camLagPitch=0;scenery.clearSign();this.power(true);this.clear();if(garage)scene.remove(garage);garage=makeGarage();car.position.x=-1.8;car.rotation.set(0,0,0);camPrevCarYaw=0;camPrevCarX=-1.8;Input.yaw=Input.pitch=0},
     get speed(){return speed},get target(){return target},
-    spawn(c,far,n=1){if(target)scene.remove(target);if(c==null){target=null;return}
+    spawn(c,far,n=1){if(target)scene.remove(target);targetArrow=null;targetRing=null;if(c==null){target=null;return}
       target=c==='warung'?warung():c==='pohon'?pohon():c==='halte'?beringin():c==='sign'?new THREE.Group():person(c);if(c==='sign'){box(0.12,2,0.12,0xdddddd,0,1,0,target);const sb=box(1,0.6,0.1,0xf2b900,0,2.2,0,target);sb.material=sb.material.clone();sb.material.emissive.set(0x604800)}
       for(let i=1;i<n;i++){const p=person([0x777777,0x8a4b3a,0x3f6f5f,0x6b5b95][i-1]);p.position.set(-(i%2)*0.5,0,i*0.6);target.add(p)}
+      const arrowColor=c==='sign'?0x3dff7a:0xf2b900;
+      targetArrowBaseY=c==='halte'?4.2:c==='warung'?3.8:c==='sign'?3.3:c==='pohon'?2.6:2.75;
+      const mk=makeDropArrow(arrowColor,targetArrowBaseY);
+      targetArrow=mk.arrow;targetRing=mk.ring;
+      target.add(targetArrow,targetRing);
       target.position.set(-4,0,-far);scene.add(target)},
     power(v){stopFlicker();powerOn=!!v;lamp.visible=powerOn;hemi.intensity=powerOn?0.55:0.3},
-    foot(v){if(!v&&van){travel-=walked;scenery.update(-walked);car.position.x=parkX;if(target)target.position.z-=walked;for(const m of moving)m.position.z=(((m.position.z-walked+140)%150)+150)%150-140}
+    isFoot:false,
+    foot(v){this.isFoot=!!v;if(!v&&van){travel-=walked;scenery.update(-walked);car.position.x=parkX;if(target)target.position.z-=walked;for(const m of moving)m.position.z=(((m.position.z-walked+140)%150)+150)%150-140}
       if(v){parkX=car.position.x}walked=0;torch.intensity=v?1.3:0;car.children.forEach(o=>{if(o!==cam&&o!==rain)o.visible=!v&&(o===fallbackCab?!glbCab:(!wipers.includes(o)||rain.visible))});if(van){scene.remove(van);van=null}
       if(v){speed=0;if(Assets.db.angkot){van=Assets.db.angkot.clone();van.scale.set(1.12,1.12,1.12);const dp=van.getObjectByName('Pintu_Supir');if(dp)dp.rotation.y=0.9}else{van=new THREE.Group();box(2.2,1.6,3.6,0x8a6d00,0,1.1,0,van);for(const x of[-0.7,0.7]){const tl=box(0.3,0.2,0.05,0xff2020,x,0.8,1.83,van);tl.material=tl.material.clone();tl.material.emissive.set(0xaa0000)}}van.position.set(car.position.x,0,5);van.userData.x=car.position.x;scene.add(van)}},
     noGarage(){if(garage){scene.remove(garage);garage=null}},doorOpen(v){doorTarget=v?1:0},driverDoor(v){if(glbDoorSup)glbDoorSup.rotation.y=v?1.0:0},
@@ -1559,56 +1621,160 @@ const World=(()=>{
       const h=Input.held;
       const go=Story.canDrive;
       if(go&&h.gas&&!h.brake)speed+=(speed<0?12:6)*dt;
-      else if(go&&h.reverse&&!h.brake&&speed<=0)speed-=4*dt;
-      else{const k=(h.brake||h.reverse||!go?12:2.5)*dt;speed=speed>0?Math.max(0,speed-k):Math.min(0,speed+k)}
+      else if(go&&h.brake&&speed>0){if(speed>6.5)Sound.brake();speed=Math.max(0,speed-12*dt);}
+      else if(go&&h.brake&&speed<=0)speed-=4*dt;
+      else{const k=(!go?12:2.5)*dt;speed=speed>0?Math.max(0,speed-k):Math.min(0,speed+k)}
       speed=Math.max(-4,Math.min(16,speed));
-      const steer=go||Story.walking?(h.right?1:0)-(h.left?1:0):0;
-      car.position.x=Math.max(-2.8,Math.min(2.8,car.position.x+steer*(Story.walking?2:Math.min(Math.abs(speed),8)*0.4)*dt));
-      wheel.rotation.z=-steer*0.8;
-      if(glbSetir)glbSetir.rotation.z=-steer*0.95;
-      driverHands.rotation.z=-steer*0.92;
-      for(const rw of glbWheels)rw.rotation.x-=speed*dt*2.8;
+      const onFoot=!!(this.isFoot||Story.running||Story.walking);
+      const steerInput=go||onFoot?(h.right?1:0)-(h.left?1:0):0;
+      const steerRate=steerInput!==0?5.2:4.4;
+      steerAngle+=(steerInput-steerAngle)*(1-Math.exp(-dt*steerRate));
+      if(Math.abs(steerAngle)<0.0008&&steerInput===0)steerAngle=0;
+      if(onFoot){
+        const jy=(typeof Input.joyY==='number')?Input.joyY:0;
+        const jx=(typeof Input.joyX==='number')?Input.joyX:0;
+        const fwdKey=(h.gas||h.run?1:0)-(h.brake?1:0);
+        const fwd=Math.abs(jy)>0.08?-jy:fwdKey;
+        const maxSpd=Story.running?(h.run?5.6:4.2):(h.run?4.8:3.8);
+        let desired=fwd*(fwd>=0?maxSpd:2.8);
+        // Batas jalan kaki agar tidak keluar area map
+        if(walked>=85&&desired>0)desired=0;
+        if(walked<=-12&&desired<0)desired=0;
+        speed=desired;
+        walked+=speed*dt;
+        walked=Math.max(-12,Math.min(85,walked));
+        if(van)van.position.z+=speed*dt;
+        const latJoy=Math.abs(jx)>0.08?jx:steerInput;
+        car.position.x=Math.max(-4.6,Math.min(4.6,car.position.x+latJoy*3.4*dt));
+      }
+      travel+=speed*dt;
+      if(!onFoot){
+        const absSpd=Math.abs(speed);
+        const speedFactor=Math.min(1,absSpd/5.0);
+        const dirSign=speed>=-0.05?1:-1;
+        const curveForce=-C2(travel)*speed*absSpd*0.35;
+        const targetLatVel=steerAngle*Math.min(absSpd,10)*0.48*dirSign+curveForce;
+        latVel+=(targetLatVel-latVel)*(1-Math.exp(-dt*6.5));
+        const nextX=car.position.x+latVel*dt;
+        const hitEdge=nextX<-2.8||nextX>2.8;
+        car.position.x=Math.max(-2.8,Math.min(2.8,nextX));
+        if(hitEdge)latVel*=0.2;
+        const edgeFactor=hitEdge?0.25:1.0;
+        const curveYaw=Math.max(-0.22,Math.min(0.22,-C2(travel)*speed*0.48));
+        const targetYaw=-steerAngle*0.28*speedFactor*dirSign*edgeFactor+curveYaw;
+        carYaw+=(targetYaw-carYaw)*(1-Math.exp(-dt*5.2));
+        const targetRoll=steerAngle*0.048*speedFactor+Math.max(-0.045,Math.min(0.045,C2(travel)*speed*0.095));
+        carRoll+=(targetRoll-carRoll)*(1-Math.exp(-dt*5.0));
+      }else{
+        latVel=0;
+        carYaw*=Math.exp(-dt*8.0);
+        carRoll*=Math.exp(-dt*8.0);
+      }
+      car.rotation.y=carYaw;
+      car.rotation.z=carRoll;
+      const wheelRotZ=-steerAngle*1.45;
+      wheel.rotation.z=wheelRotZ;
+      if(glbSetir)glbSetir.rotation.z=wheelRotZ;
+      driverHands.rotation.z=wheelRotZ*0.94;
+      for(let wi=0;wi<glbWheels.length;wi++){
+        const rw=glbWheels[wi];
+        if(wi<2)rw.rotation.y=-steerAngle*0.42;
+        rw.rotation.x-=speed*dt*2.8;
+      }
       if(glbDoorPen){doorCur+=(doorTarget-doorCur)*Math.min(1,dt*6);glbDoorPen.position.x=doorCur>0.03?-0.84:-0.75;glbDoorPen.position.z=-0.06+doorCur*0.88}
-      if(Story.walking)speed=h.gas||h.run?3.5:0;
-      if(Story.running)speed=h.run?5:0;
-      if(Story.running||Story.walking){walked+=speed*dt;if(van)van.position.z+=speed*dt}
       lastDt=dt;
+      if(!onFoot&&dt>0){
+        const dYaw=carYaw-camPrevCarYaw;
+        const dX=car.position.x-camPrevCarX;
+        camLagYaw+=dYaw*0.92;
+        camLagYaw*=Math.exp(-dt*3.4);
+        camLagYaw=Math.max(-0.34,Math.min(0.34,camLagYaw));
+        camLagX-=dX*0.35;
+        camLagX*=Math.exp(-dt*4.2);
+        camLagX=Math.max(-0.16,Math.min(0.16,camLagX));
+        const targetLagRoll=-carRoll*0.55;
+        camLagRoll+=(targetLagRoll-camLagRoll)*(1-Math.exp(-dt*3.6));
+        const accel=Math.max(-18,Math.min(18,(speed-prevSpeed)/dt));
+        const targetZ=Math.max(-0.07,Math.min(0.07,accel*0.0045));
+        const targetPitch=Math.max(-0.032,Math.min(0.032,accel*0.0018));
+        camLagZ+=(targetZ-camLagZ)*(1-Math.exp(-dt*4.5));
+        camLagPitch+=(targetPitch-camLagPitch)*(1-Math.exp(-dt*4.8));
+      }else{
+        camLagYaw*=Math.exp(-dt*7.0);
+        camLagX*=Math.exp(-dt*7.0);
+        camLagRoll*=Math.exp(-dt*7.0);
+        camLagZ*=Math.exp(-dt*7.0);
+        camLagPitch*=Math.exp(-dt*7.0);
+      }
+      camPrevCarYaw=carYaw;
+      camPrevCarX=car.position.x;
+      prevSpeed=speed;
       const spdShake=Math.max(0,(Math.abs(speed)-6.0)/10.0)*0.008;
-      const totalShake=spdShake+shakeAmt*0.065;
-      shakeAmt*=Math.exp(-dt*4.5);
+      const totalShake=spdShake+shakeAmt*0.092;
+      shakeAmt*=Math.exp(-dt*3.4);
       const sx=totalShake>0.0005?(Math.sin(clock*32.0)+Math.cos(clock*51.0))*0.5*totalShake:0;
       const sy=totalShake>0.0005?(Math.cos(clock*37.0)+Math.sin(clock*59.0))*0.5*totalShake:0;
-      cam.position.x=camBaseX+sx;
+      cam.position.x=camBaseX+camLagX+sx;
       cam.position.y=camBaseY+(Story.running&&speed?Math.sin(clock*11)*0.08:0)+sy;
+      cam.position.z=camBaseZ+camLagZ;
       clock+=dt;if(rain.visible){for(let i=1;i<900;i+=3){drops[i]-=9*dt;if(drops[i]<0)drops[i]+=6}dg.attributes.position.needsUpdate=true;wipers.forEach(w=>w.rotation.z=Math.sin(clock*3))}
       if(target)target.position.z+=speed*dt;
       if(garage){garage.position.z+=speed*dt;if(garage.position.z>20){scene.remove(garage);garage=null}}
       for(const m of moving){m.position.z+=speed*dt;if(m.position.z>10)m.position.z-=150;else if(m.position.z<-140)m.position.z+=150}
-      travel+=speed*dt;
-      if(!Story.running&&!Story.walking)car.position.x=Math.max(-2.8,Math.min(2.8,car.position.x-C2(travel)*speed*Math.abs(speed)*0.35*dt));
       for(const m of moving)m.position.x=m.userData.x+off(m.position.z);
       for(const m of roads){const z=m.position.z;m.rotation.y=Math.atan((off(z+1)-off(z-1))/2)}
-      if(target)target.position.x=-4+off(target.position.z);
+      if(target){
+        target.position.x=-4+off(target.position.z);
+        if(targetArrow){
+          targetArrow.position.y=targetArrowBaseY+Math.sin(clock*4.2)*0.45;
+          targetArrow.rotation.y=clock*1.4;
+        }
+        if(targetRing){
+          const pulse=1.0+Math.sin(clock*4.2)*0.16;
+          targetRing.scale.set(pulse,pulse,1);
+          targetRing.material.opacity=0.48+(Math.sin(clock*4.2)*0.5+0.5)*0.36;
+        }
+      }
       if(van)van.position.x=van.userData.x+off(van.position.z);
       scenery.update(speed*dt);
-      cam.rotation.set(Input.pitch+sy*0.18,Input.yaw+sx*0.14,(sx-sy)*0.12);
+      cam.rotation.set(Input.pitch+camLagPitch+sy*0.18,Input.yaw+camLagYaw+sx*0.14,camLagRoll+(sx-sy)*0.12);
       cam.getWorldPosition(camWorldTmp);
       procWorld.update(speed*dt,dt,camWorldTmp);
       if(crossObj){animateNpc(crossObj,clock,'walk');crossX+=5.2*dt;crossObj.position.z+=speed*dt*0.35;crossObj.position.x=crossX+off(crossObj.position.z);crossObj.rotation.y=Math.PI/2;if(crossX>5){scene.remove(crossObj);crossObj=null}}
       if(target)animateNpc(target,clock,'wave');
       if(rider)animateNpc(rider,clock,'sit');
-      // Animasi jumpscare 3D asli menerjang ke layar + strobo merah/putih + zoom FOV
+      // Animasi jumpscare 3D penuh menerjang ke layar + rambut berkibar + cakar + strobo darah + zoom FOV
       if(jsTimer>0){
         jsTimer=Math.max(0,jsTimer-dt);
         const p=1.0-jsTimer/Math.max(jsDur,0.1);
-        const rush=Math.min(1.0,p*4.5);
-        jsGroup.position.set((Math.sin(clock*65)*0.04)*(1-p*0.4),-0.02+Math.cos(clock*53)*0.03,-2.4+rush*1.78);
-        jsGroup.rotation.set(Math.sin(clock*41)*0.12,Math.cos(clock*37)*0.18,Math.sin(clock*59)*0.16);
-        jsJaw.scale.y=1.0+Math.abs(Math.sin(clock*28))*0.65;
-        jsLight.color.setHex(Math.sin(clock*48)>0?0xff1d18:0xfff0e0);
-        jsLight.intensity=5.5+Math.sin(clock*62)*3.5;
-        cam.fov=70-rush*16;cam.updateProjectionMatrix();
-        if(jsTimer<=0){jsGroup.visible=false;jsLight.intensity=0;cam.fov=70;cam.updateProjectionMatrix();}
+        const rush=Math.min(1.0,p*4.8);
+        const punch=Math.sin(rush*Math.PI*0.5);
+        if(jsKind==='muka'){
+          jsGroup.position.set(Math.sin(clock*72)*0.06*(1-p*0.35),-0.02+Math.cos(clock*61)*0.045,-2.6+punch*1.98);
+          jsHead.rotation.set(Math.sin(clock*48)*0.18,Math.cos(clock*41)*0.24,Math.sin(clock*65)*0.22);
+          jsJaw.scale.y=1.0+Math.abs(Math.sin(clock*32))*0.85;
+          for(const cl of jsClaws){
+            cl.g.position.set(cl.s*(0.36-punch*0.13),-0.20+punch*0.14+Math.sin(clock*46+cl.s)*0.04,0.20+punch*0.26);
+            cl.g.rotation.z=cl.s*(-0.24+Math.sin(clock*52)*0.22);
+          }
+          for(const hl of jsHairLocks){
+            hl.m.rotation.z=hl.s*(0.10+hl.h*0.08)+Math.sin(clock*40+hl.h*1.4)*0.18;
+          }
+        }else if(jsKind==='kaki'){
+          jsFeet.position.set(Math.sin(clock*18)*0.08,0.72-punch*0.76,-0.15+punch*0.22);
+          jsFeet.rotation.z=Math.sin(clock*15)*0.14;
+        }else if(jsKind==='tangan'){
+          jsGrab.position.set(Math.sin(clock*64)*0.05,-0.58+punch*0.62,-0.22+punch*0.16);
+          jsGrab.rotation.x=-0.12+Math.sin(clock*44)*0.14;
+        }
+        jsLight.color.setHex(Math.sin(clock*52)>0?0xff120e:0xffe4d8);
+        jsLight.intensity=6.5+Math.sin(clock*68)*4.5;
+        shakeAmt=Math.max(shakeAmt,0.75*(1-p*0.35));
+        cam.fov=70-punch*20+Math.sin(clock*58)*3.0;cam.updateProjectionMatrix();
+        if(jsTimer<=0){
+          jsGroup.visible=false;jsFeet.visible=false;jsGrab.visible=false;
+          jsLight.intensity=0;cam.fov=70;cam.updateProjectionMatrix();
+        }
       }
       renderFrame();
     }
@@ -1616,17 +1782,106 @@ const World=(()=>{
 })();
 
 // === sound.js ===
+const SFX_FILES={
+  radio:    'audio/am radio static.mp3',
+  brake:    'audio/car brake squeal.mp3',
+  horn:     'audio/car horn.mp3',
+  rain:     'audio/car rain interior.mp3',
+  coin:     'audio/coin drop.mp3',
+  riser:    'audio/creepy riser.mp3',
+  drone:    'audio/dark horror drone.mp3',
+  heart:    'audio/heartbeat fast.mp3',
+  boom:     'audio/horror boom hit.mp3',
+  scream:   'audio/jumpscare scream screech.mp3',
+  click:    'audio/light switch click.mp3',
+  crickets: 'audio/night crickets forest.mp3',
+  door:     'audio/old car door slam.mp3',
+  knock:    'audio/wood knock roof.mp3',
+  engIdle:  'audio/old car engine idle loop.mp3',
+  engDrive: 'audio/van engine driving interior.mp3',
+  engDiesel:'audio/diesel engine loop.mp3',
+};
 const Sound={
-  ctx:null,timers:new Set(),
-  init(){if(!this.ctx){const C=window.AudioContext||window.webkitAudioContext;this.ctx=new C();this.out=this.ctx.createGain();this.out.connect(this.ctx.destination)}this.ctx.resume()},
+  ctx:null,timers:new Set(),sfx:{},loops:{},_rainVol:0,_statVol:0,_lastBrake:0,
+  _vol(){return Math.max(0,Math.min(1,(typeof settings!=='undefined'?settings.volume:70)/100))},
+  _loadAudio(key,loop=false){
+    const file=SFX_FILES[key];if(!file)return null;
+    const a=new Audio(encodeURI(file));a.preload='auto';a.loop=loop;return a;
+  },
+  _playSfx(key,vol=0.85,rate=1.0){
+    const a=this.sfx[key]??this._loadAudio(key,false);if(!a)return false;
+    this.sfx[key]=a;
+    try{
+      const c=a.cloneNode();
+      c.volume=Math.max(0,Math.min(1,vol*this._vol()));
+      c.playbackRate=rate;
+      c.play().catch(()=>{});
+      return true;
+    }catch(e){return false;}
+  },
+  _setLoop(key,targetVol){
+    const v=Math.max(0,Math.min(1,targetVol*this._vol()));
+    let a=this.loops[key];
+    if(v<=0.005){if(a&&!a.paused){a.pause();a.volume=0;}return;}
+    if(!a){a=this._loadAudio(key,true);if(!a)return;this.loops[key]=a;}
+    a.volume=v;
+    if(a.paused)a.play().catch(()=>{});
+  },
+  pauseLoops(){for(const a of Object.values(this.loops)){try{a.pause()}catch(e){}}},
+  _setEngineLayer(key,vol,rate=1.0){
+    const v=Math.max(0,Math.min(1,vol*this._vol()));
+    let a=this.loops[key];
+    if(v<=0.005){if(a&&!a.paused){a.pause();a.volume=0;}return false;}
+    if(!a){a=this._loadAudio(key,true);if(!a)return false;a.addEventListener('error',()=>{a._failed=true},{once:true});this.loops[key]=a;}
+    if(a._failed)return false;
+    a.volume=v;
+    a.playbackRate=Math.max(0.55,Math.min(2.0,rate));
+    if(a.paused)a.play().catch(()=>{});
+    return true;
+  },
+  engineMix(speed,active){
+    if(!active){
+      this._setEngineLayer('engIdle',0);
+      this._setEngineLayer('engDrive',0);
+      this._setEngineLayer('engDiesel',0);
+      return false;
+    }
+    const spd=Math.abs(speed||0);
+    const t=Math.min(1,spd/12);
+    // Crossfade halus: idle saat diam -> driving interior + diesel rumble saat ngegas
+    const idleVol=0.38*(1-t*0.65);
+    const driveVol=0.06+0.52*t;
+    const dieselVol=0.14+0.26*t;
+    const a=this._setEngineLayer('engIdle',idleVol,0.92+t*0.45);
+    const b=this._setEngineLayer('engDrive',driveVol,0.82+t*0.62);
+    const c=this._setEngineLayer('engDiesel',dieselVol,0.78+t*0.54);
+    return a||b||c;
+  },
+  init(){
+    if(!this.ctx){const C=window.AudioContext||window.webkitAudioContext;this.ctx=new C();this.out=this.ctx.createGain();this.out.connect(this.ctx.destination)}
+    this.ctx.resume();
+    // Preload MP3 SFX bank
+    for(const k of Object.keys(SFX_FILES)){
+      if(!this.sfx[k]&&!['drone','crickets','rain','radio','heart','engIdle','engDrive','engDiesel'].includes(k))this.sfx[k]=this._loadAudio(k,false);
+    }
+  },
+  coin(){if(!this._playSfx('coin',0.85))this.tone(900,0.15,0.1)},
+  click(){if(!this._playSfx('click',0.75))this.tone(180,0.05,0.12,'square')},
+  crank(){this.click();this.tone(68,0.11,0.22,'sawtooth');this.after(65,()=>this.tone(54,0.09,0.18,'sawtooth'))},
+  knock(){if(!this._playSfx('knock',0.95)){this.tone(100,0.08,0.28,'square');this.after(160,()=>this.tone(115,0.08,0.25,'square'));this.after(320,()=>this.tone(95,0.1,0.28,'square'))}},
+  riser(){this._playSfx('riser',0.78)},
+  brake(){
+    const now=performance.now();if(now-this._lastBrake<1800)return;this._lastBrake=now;
+    this._playSfx('brake',0.58);
+  },
   after(ms,fn){const id=setTimeout(()=>{this.timers.delete(id);fn()},ms);this.timers.add(id);return id},
   clearTimers(){for(const id of this.timers)clearTimeout(id);this.timers.clear()},
-  stopAll(){this.clearTimers();this.sinden=this.heart=this.radio=false;this.noise(0,0)},
+  stopAll(){this.clearTimers();this.sinden=this.heart=this.radio=false;this.noise(0,0);this._setLoop('heart',0);this._setLoop('radio',0);this._setLoop('rain',0);this.engineMix(0,false);},
   tone(f,d,v=0.1,type='sine'){if(!this.ctx||v<=0)return;const c=this.ctx,o=c.createOscillator(),g=c.createGain();o.type=type;o.frequency.value=f;g.gain.setValueAtTime(v,c.currentTime);g.gain.exponentialRampToValueAtTime(0.001,c.currentTime+d);o.connect(g).connect(this.out);o.start();o.stop(c.currentTime+d)},
-  door(){for(let i=0;i<9;i++)this.tone(70+Math.random()*120,0.12+i*0.03,0.12,'square')},
+  door(){if(!this._playSfx('door',0.92)){for(let i=0;i<9;i++)this.tone(70+Math.random()*120,0.12+i*0.03,0.12,'square')}},
   loop(type,freq){const c=this.ctx,b=c.createBuffer(1,c.sampleRate*2,c.sampleRate),d=b.getChannelData(0);for(let i=0;i<d.length;i++)d[i]=Math.random()*2-1;
     const s=c.createBufferSource(),f=c.createBiquadFilter(),g=c.createGain();s.buffer=b;s.loop=true;f.type=type;f.frequency.value=freq;g.gain.value=0;s.connect(f).connect(g).connect(this.out);s.start();return g.gain},
-  noise(rain,stat){if(!this.ctx)return;this.rainGain??=this.loop('lowpass',1800);this.staticGain??=this.loop('highpass',2500);this.rainGain.value=rain;this.staticGain.value=stat},
+  noise(rain,stat){this._rainVol=rain;this._statVol=stat;this._setLoop('rain',Math.min(1,rain*2.6));this._setLoop('radio',Math.min(1,stat*2.4));if(!this.ctx)return;this.rainGain??=this.loop('lowpass',1800);this.staticGain??=this.loop('highpass',2500);this.rainGain.value=rain*0.25;this.staticGain.value=stat*0.25},
   sinden:false,sing:0,heart:false,pulse:0,
   radio:false,cricket:0,beat:0,step:0,customAudio:null,customUrl:null,customPlaying:false,
   setCustomRadio(file){
@@ -1650,6 +1905,7 @@ const Sound={
     return this.customPlaying;
   },
   boom(){
+    this._playSfx('boom',0.96);
     if(!this.ctx)return;
     const c=this.ctx,o=c.createOscillator(),g=c.createGain();
     o.type='sine';o.frequency.setValueAtTime(92,c.currentTime);o.frequency.exponentialRampToValueAtTime(28,c.currentTime+1.8);
@@ -1657,6 +1913,7 @@ const Sound={
     o.connect(g).connect(this.out);o.start();o.stop(c.currentTime+2.3);
   },
   scream(){
+    this._playSfx('scream',1.0);
     if(!this.ctx)return;
     const c=this.ctx;
     // Layered horror shriek + sub-bass drop
@@ -1672,6 +1929,13 @@ const Sound={
   footstep(){this.tone(85+Math.random()*35,0.06,0.06,'triangle');},
   brake(){this.tone(1850+Math.random()*180,0.18,0.035,'sawtooth');},
   ambient(dt){
+    // Real MP3 ambient beds (drone malam, jangkrik, hujan, radio statis, detak jantung)
+    if(typeof Input!=='undefined'&&Input.playing){
+      this._setLoop('drone',this.heart?0.42:0.20);
+      this._setLoop('crickets',this._rainVol>0.05?0.06:0.22);
+      this._setLoop('heart',this.heart?0.85:0);
+      this._setLoop('radio',(this.radio&&!this.customPlaying)?0.36:(this._statVol*2.4));
+    }
     if(!this.ctx)return;
     if(this.customAudio)this.customAudio.volume=Math.min(1,settings.volume/100*0.65);
     if(this.sinden&&(this.sing-=dt)<0){this.sing=1.3;const f=[311,330,415,466,440][Math.random()*5|0];this.tone(f,1.6,0.035);this.tone(f*1.03,1.6,0.025,'sawtooth')}
@@ -1726,7 +1990,7 @@ const Story={
     await this.until(()=>{
       const t=World.target.position;if(t.z>30)t.z=-90;
       const near=t.z>-14&&t.z<edge,stopped=Math.abs(World.speed)<0.5;
-      this.hint=`${label}: ${Math.max(0,Math.round(-t.z))} m`+(near?(stopped?'\nTekan E':'\nRem!'):t.z>=edge?'\nKelewatan, mundur!':'');
+      this.hint=`${Math.max(0,Math.round(-t.z))} m`+(near?(stopped?'\nTekan E':'\nRem!'):t.z>=edge?'\nKelewatan, mundur!':'');
       return this.abort?.()||near&&stopped&&Input.held.interact;
     });
     this.canDrive=false;this.hint='';if(!keep)World.spawn(null);Sound.door();
@@ -1738,7 +2002,8 @@ const Story={
     this.flags={spion:false,janji:false};this.running=this.walking=this.engineOff=false;this.abort=null;paint();document.body.classList.remove('quake');Sound.stopAll();
   },
   async act1(from=1){
-    showNightCard(5,'Tarikan Terakhir');await this.wait(2.2);
+    if(typeof unlockSkip==='function')unlockSkip();
+    if(document.getElementById('nightCard')?.hidden)showNightCard(5,'');await this.wait(1.9);
     this.reset();World.setTheme('gunung');
     if(from>1){
       World.noGarage();
@@ -1747,7 +2012,7 @@ const Story={
     }
     this.hint='22:00 Garasi rumah';
     await this.wait(2);
-    Sound.tone(1200,0.3,0.15);
+    Sound.click();
     await this.say('Dina','Mas, jangan pulang kemaleman ya. Besok Adit ada ujian di sekolah. Kopi di termos udah aku taruh di kolong kursi.');
     await this.say('Dina','Hati-hati kalau narik lewat tikungan atas, katanya kabutnya lagi tebal.');
     await this.say('Raka',await this.choose(['Siap Bu, doain lancar ya.','Aman, paling jam 12 udah sampai rumah.']));
@@ -1821,52 +2086,157 @@ const Story={
 addEventListener('keydown',e=>{if(Story.choosing&&Input.playing){const b=$('choices').children[{Digit1:0,Digit2:1}[e.code]];b?.click()}});
 
 
-// Layar hitam sinematik "MALAM KE-<no>" saat lanjut malam
+// Layar hitam sinematik "MALAM KE-<no>" saat pembukaan & tiap ganti malam
+let nightCardTimer=null,nightCardHideTimer=null;
 function showNightCard(num,sub=''){
   const el=document.getElementById('nightCard');
   if(!el)return;
+  clearTimeout(nightCardTimer);clearTimeout(nightCardHideTimer);
   document.getElementById('ncTitle').textContent='MALAM KE-'+num;
-  document.getElementById('ncSub').textContent=sub;
+  const subEl=document.getElementById('ncSub');
+  if(subEl){subEl.textContent='';subEl.hidden=true;}
   el.hidden=false;el.classList.remove('show');void el.offsetWidth;el.classList.add('show');
   if(Sound.boom)Sound.boom();
-  setTimeout(()=>{el.classList.remove('show');setTimeout(()=>{el.hidden=true},600)},2200);
+  nightCardTimer=setTimeout(()=>{
+    el.classList.remove('show');
+    nightCardHideTimer=setTimeout(()=>{el.hidden=true},750);
+  },2500);
 }
 
-// === effects.js ===
+// === effects.js (Animated Blood, Drip, Glitch & 3D Jumpscare VFX — NO static 2D cartoons) ===
 const fx=document.getElementById('fx'),F=fx.getContext('2d');
+let fxRAF=0,fxStart=0,fxKind='',fxDrops=[],fxSlashes=[];
+
+function stopFxAnim(){
+  if(fxRAF){cancelAnimationFrame(fxRAF);fxRAF=0;}
+  document.body.classList.remove('blood-flash');
+}
+
+function seedBlood(W,H,count=38){
+  fxDrops=[];
+  for(let i=0;i<count;i++){
+    const edge=Math.random();
+    const x=edge<0.35?Math.random()*W*0.32:(edge<0.7?W*(0.68+Math.random()*0.32):Math.random()*W);
+    const y=Math.random()*H*0.58;
+    fxDrops.push({
+      x,y,
+      r:3+Math.random()*16,
+      vy:28+Math.random()*115,
+      len:10+Math.random()*44,
+      delay:Math.random()*0.35,
+      dark:Math.random()>0.45
+    });
+  }
+}
+
+function seedSlashes(W,H){
+  fxSlashes=[];
+  for(let i=0;i<4;i++){
+    fxSlashes.push({
+      x0:W*(0.14+i*0.17)+Math.random()*28,
+      y0:-20,
+      x1:W*(0.30+i*0.16)+Math.random()*40,
+      y1:H*(0.72+Math.random()*0.26),
+      delay:i*0.065,
+      w:10+Math.random()*10
+    });
+  }
+}
+
+function renderFxFrame(now){
+  const t=(now-fxStart)/1000;
+  const dpr=Math.min(devicePixelRatio||1,2),W=innerWidth,H=innerHeight,u=Math.min(W,H),x=W/2,y=H/2;
+  if(fx.width!==Math.round(W*dpr)||fx.height!==Math.round(H*dpr)){fx.width=Math.round(W*dpr);fx.height=Math.round(H*dpr);}
+  F.setTransform(dpr,0,0,dpr,0,0);
+  F.clearRect(0,0,W,H);
+
+  // Dynamic strobe & red horror vignette
+  if(fxKind==='muka'||fxKind==='kaki'||fxKind==='tangan'||fxKind==='kuku'){
+    const strobe=Math.sin(t*46)>0.35?0.22:0.06;
+    const vg=F.createRadialGradient(x,y,u*0.12,x,y,u*0.72);
+    vg.addColorStop(0,'rgba(0,0,0,0)');
+    vg.addColorStop(0.55,`rgba(128,6,12,${0.26+strobe})`);
+    vg.addColorStop(1,`rgba(38,0,2,${0.86+strobe*0.4})`);
+    F.fillStyle=vg;F.fillRect(0,0,W,H);
+
+    // Animated arterial blood spray & dripping rivulets running down glass
+    for(const b of fxDrops){
+      if(t<b.delay)continue;
+      const dt=t-b.delay;
+      const curY=b.y+dt*b.vy;
+      const streak=Math.min(H*0.55,b.len+dt*b.vy*0.85);
+      const grad=F.createLinearGradient(b.x,curY-streak,b.x,curY+b.r);
+      grad.addColorStop(0,'rgba(68,2,6,0.0)');
+      grad.addColorStop(0.45,b.dark?'rgba(95,4,8,0.82)':'rgba(168,12,18,0.85)');
+      grad.addColorStop(1,b.dark?'rgba(130,6,10,0.96)':'rgba(214,18,24,0.96)');
+      F.fillStyle=grad;
+      F.beginPath();
+      F.ellipse(b.x,curY,b.r*0.55,b.r*1.15,0,0,Math.PI*2);
+      F.fill();
+      F.fillRect(b.x-b.r*0.28,curY-streak,b.r*0.56,streak);
+      // Specular wet sheen
+      F.fillStyle='rgba(255,190,190,0.22)';
+      F.beginPath();
+      F.ellipse(b.x-b.r*0.15,curY-b.r*0.35,b.r*0.16,b.r*0.32,-0.25,0,Math.PI*2);
+      F.fill();
+    }
+
+    // Animated CRT/VHS horizontal glitch tears
+    for(let g=0;g<5;g++){
+      if(Math.sin(t*55+g*3.1)>0.42){
+        const gy=((Math.sin(t*31+g*1.9)*0.5+0.5)*H)|0;
+        const gh=3+((g*7)%14);
+        F.fillStyle=g%2?'rgba(255,28,28,0.26)':'rgba(240,248,255,0.16)';
+        F.fillRect(0,gy,W,gh);
+      }
+    }
+
+    // Animated claw scratch tears for 'kuku'
+    if(fxKind==='kuku'){
+      for(const s of fxSlashes){
+        if(t<s.delay)continue;
+        const p=Math.min(1,(t-s.delay)/0.22);
+        const ex=s.x0+(s.x1-s.x0)*p,ey=s.y0+(s.y1-s.y0)*p;
+        F.strokeStyle='rgba(12,0,2,0.92)';F.lineWidth=s.w;F.lineCap='round';
+        F.beginPath();F.moveTo(s.x0,s.y0);F.lineTo(ex,ey);F.stroke();
+        F.strokeStyle='rgba(220,22,28,0.88)';F.lineWidth=s.w*0.42;
+        F.beginPath();F.moveTo(s.x0+2,s.y0);F.lineTo(ex+2,ey);F.stroke();
+        F.strokeStyle='rgba(255,220,220,0.55)';F.lineWidth=1.5;
+        F.beginPath();F.moveTo(s.x0-3,s.y0);F.lineTo(ex-3,ey);F.stroke();
+      }
+    }
+    fxRAF=requestAnimationFrame(renderFxFrame);
+  }
+}
+
 function paint(kind){
-  if(!kind){fx.hidden=true;return}
+  stopFxAnim();
+  if(!kind){fx.hidden=true;fxKind='';return;}
   fx.hidden=false;fx.className='';void fx.offsetWidth;
+  fxKind=kind;
   const dpr=Math.min(devicePixelRatio||1,2),W=innerWidth,H=innerHeight,u=Math.min(W,H),x=W/2,y=H/2;
   fx.width=Math.round(W*dpr);fx.height=Math.round(H*dpr);F.setTransform(dpr,0,0,dpr,0,0);
   const fill=c=>{F.fillStyle=c;F.fillRect(0,0,W,H)};
   const oval=(a,b,rx,ry,c)=>{F.fillStyle=c;F.beginPath();F.ellipse(a,b,rx,ry,0,0,7);F.fill()};
   const line=(pts,w,c)=>{F.strokeStyle=c;F.lineWidth=w;F.lineCap=F.lineJoin='round';F.beginPath();pts.forEach(([a,b],i)=>i?F.lineTo(a,b):F.moveTo(a,b));F.stroke()};
-  if(kind==='kaki'){
-    fx.className='shake';fill('#030303');
-    for(const s of[-1,1]){const a=x+s*u*0.2;
-      line([[a,-20],[a+s*u*0.12,y],[a-s*u*0.08,H*0.8]],u*0.13,'#9aa892');
-      oval(a-s*u*0.13,H*0.84,u*0.14,u*0.06,'#8c9a84');
-      for(let i=0;i<5;i++)oval(a-s*u*(0.2+i*0.018),H*0.84+(i-2)*u*0.025,u*0.022,u*0.016,'#b4bfa8');
-      line([[a+s*u*0.12,y],[a+s*u*0.2,y+u*0.08]],u*0.03,'#5a0d10')}
-  }else if(kind==='tangan'){
-    fx.className='shake';fill('#000');
-    line([[W*1.05,H*1.05],[x+u*.2,y+u*.15]],u*.2,'#aeb8ae');oval(x+u*.1,y+u*.08,u*.2,u*.17,'#b9c4bd');
-    for(let i=0;i<5;i++){const a=y-u*.22+i*u*.11;line([[x+u*.1,y+u*.08],[x-u*.15,a],[x-u*.36,a+u*.08]],u*.06,'#b9c4bd');line([[x-u*.36,a+u*.08],[x-u*.46,a+u*.16]],u*.02,'#111')}
-  }else if(kind==='muka'){
-    if(World&&World.jumpscare3D){World.jumpscare3D('muka',1.7);fx.hidden=true;return;}
-    fx.className='shake';fill('#000');
-    line([[x-u*.3,-10],[x-u*.45,H]],u*.2,'#05060a');line([[x+u*.3,-10],[x+u*.5,H]],u*.2,'#05060a');
-    oval(x,y,u*.36,u*.5,'#b9c4bd');
-    oval(x-u*.14,y-u*.1,u*.1,u*.08,'#000');oval(x-u*.14,y-u*.1,u*.015,u*.015,'#fff');
-    oval(x+u*.16,y-u*.06,u*.13,u*.15,'#3a0508');oval(x+u*.2,y+u*.1,u*.11,u*.2,'#5a0d10');
-    oval(x,y+u*.25,u*.12,u*.19,'#120002');
-    for(let i=-4;i<5;i++)line([[x+i*u*.025,y+u*.1],[x+i*u*.022,y+u*.15]],u*.01,'#cfc9a8');
-    for(let i=0;i<14;i++)line([[x+u*.1,y-u*.2],[x+Math.random()*u*.3,y+Math.random()*u*.4]],2,'#400');
-    for(let i=0;i<9;i++){const a=Math.random()*W;line([[x,y],[(x+a)/2+30,Math.random()*H],[a,i%2?0:H]],1.5,'#fff')}
+
+  if(kind==='muka'||kind==='kaki'||kind==='tangan'){
+    // Launch real 3D animated entity + live dripping blood/glitch overlay + strong screen shake!
+    if(World&&World.jumpscare3D){World.jumpscare3D(kind,1.8);}
+    if(World&&World.shake){World.shake(kind==='muka'?3.6:2.8);}
+    document.body.classList.add('blood-flash');
+    fxStart=performance.now();
+    seedBlood(W,H,kind==='muka'?46:34);
+    fxRAF=requestAnimationFrame(renderFxFrame);
   }else if(kind==='kuku'){
-    F.clearRect(0,0,W,H);
-    for(let i=0;i<4;i++){const a=W*.04+i*u*.07;line([[a-u*.05,-20],[a,H*(.3+i%2*.1)],[a+u*.03,H*(.42+i%2*.1)]],u*.035,'#050505');line([[a+u*.03,H*(.42+i%2*.1)],[a+u*.05,H]],1,'#bcd')}
+    if(World&&World.shake){World.shake(2.2);}
+    document.body.classList.add('blood-flash');
+    fxStart=performance.now();
+    seedBlood(W,H,16);
+    seedSlashes(W,H);
+    fxRAF=requestAnimationFrame(renderFxFrame);
+    // Cepat hilang agar tidak menghalangi pandangan pemain saat spam SPASI
+    setTimeout(()=>{if(fxKind==='kuku'){stopFxAnim();fx.hidden=true;fxKind='';}},950);
   }else if(kind==='senter'){
     const g=F.createRadialGradient(x,y,u*.1,x,y,u*.45);g.addColorStop(0,'#0000');g.addColorStop(1,'#000');fill(g);
   }else if(kind==='warung'||kind==='pagi'){
@@ -1882,12 +2252,12 @@ function paint(kind){
 // === act3.js ===
 Object.assign(Sound,{
   crash(){this.door();for(let i=0;i<20;i++)this.after(i*25,()=>this.tone(2000+Math.random()*5000,0.15,0.1,'square'))},
-  horn(){this.tone(370,2.5,0.18,'square');this.tone(466,2.5,0.18,'square')}
+  horn(){if(!this._playSfx('horn',0.95)){this.tone(370,2.5,0.18,'square');this.tone(466,2.5,0.18,'square')}}
 });
 Object.assign(Story,{
   async mash(n,limit){
     let c=0,was=true;
-    await this.until(t=>{const d=!!Input.held.engine;if(d&&!was){c++;Sound.door()}was=d;this.hint=`Spam SPASI / Mesin! ${c}/${n}`;return c>=n||t>=limit});
+    await this.until(t=>{const d=!!Input.held.engine;if(d&&!was){c++;Sound.crank()}was=d;this.hint=`Spam SPASI / Mesin! ${c}/${n}`;return c>=n||t>=limit});
     this.hint='';
   },
   async hold(label,sec){
@@ -1895,7 +2265,7 @@ Object.assign(Story,{
     await this.until(t=>{if(!Input.held.interact)start=null;else start??=t;return start!==null&&t-start>=sec});this.hint='';
   },
   async finish(key,title){
-    try{const g=new Set(JSON.parse(localStorage.getItem('tt-endings'))||[]);g.add(key);localStorage.setItem('tt-endings',JSON.stringify([...g]))}catch(e){}
+    try{const g=new Set(JSON.parse(localStorage.getItem('tt-endings'))||[]);g.add(key);localStorage.setItem('tt-endings',JSON.stringify([...g]))}catch(e){}if(typeof unlockSkip==='function')unlockSkip()
     Sound.noise(0,0);Sound.heart=Sound.sinden=false;this.running=false;paint(title);
     await this.wait(4);await this.choose(['Kembali ke menu']);
     paint();Input.playing=false;$('hud').hidden=true;$('quit').click();
@@ -1904,7 +2274,7 @@ Object.assign(Story,{
     this.canDrive=false;this.engineOff=true;World.power(false);Sound.radio=Sound.sinden=Sound.heart=false;
     this.hint='01:58';await this.wait(3);
     await this.say('Raka','Waduh! Kenapa mati segala sih ini?! Ayolah, nyala, nyala!');
-    Sound.door();await this.say('Raka','Sial, HP jatuh!');
+    Sound.click();await this.say('Raka','Sial, HP jatuh!');
     await this.hold('Tahan E: ambil HP',2);
     Input.yaw=0;Input.pitch=-0.7;await this.wait(1.5);
     paint('kaki');Sound.scream();await this.wait(1.8);paint();Input.pitch=0;
@@ -1977,13 +2347,14 @@ const Save={
 };
 Object.assign(Story,{
   fare(n,price=8000){
-    this.money+=n*price;Sound.tone(900,0.15,0.1);
+    this.money+=n*price;Sound.coin();
   },
   bump:'',
   triggerEvent(kind){
-    if(kind===0){World.shadowCross();this.bump='Ada bayangan nyebrang!';Sound.after(2000,()=>{if(this.bump==='Ada bayangan nyebrang!')this.bump=''})}
-    else if(kind===1){Sound.tone(100,0.08,0.28,'square');Sound.after(160,()=>Sound.tone(115,0.08,0.25,'square'));Sound.after(320,()=>Sound.tone(95,0.1,0.28,'square'));this.bump='Tuk... tuk... ada ketukan di atap!';Sound.after(2200,()=>{if(this.bump==='Tuk... tuk... ada ketukan di atap!')this.bump=''})}
-    else{World.flickerLamp();Sound.tone(140,0.18,0.18,'sawtooth');this.bump='Lampu mati sebentar!';Sound.after(1800,()=>{if(this.bump==='Lampu mati sebentar!')this.bump=''})}
+    // Tanpa teks bocoran kejadian — cukup efek 3D & suara agar lebih mencekam
+    if(kind===0){World.shadowCross();}
+    else if(kind===1){Sound.knock();}
+    else{World.flickerLamp();Sound.click();}
   },
   async ride(color,label,board=true,n=1,far=250){
     let fired=false,evKind=Math.random()*3|0;
@@ -1994,16 +2365,16 @@ Object.assign(Story,{
       const t=World.target.position;if(t.z>30)t.z=-90;
       if(!fired&&t.z>-far*0.55&&t.z<-20){fired=true;this.triggerEvent(evKind)}
       const near=t.z>-14&&t.z<edge,stopped=Math.abs(World.speed)<0.5;
-      this.hint=`${label}: ${Math.max(0,Math.round(-t.z))} m`+(this.bump?`\n${this.bump}`:'')+(near?(stopped?'\nTekan E':'\nRem!'):t.z>=edge?'\nKelewatan, mundur!':'');
+      this.hint=`${Math.max(0,Math.round(-t.z))} m`+(near?(stopped?'\nTekan E':'\nRem!'):t.z>=edge?'\nKelewatan, mundur!':'');
       return prev?.()||near&&stopped&&Input.held.interact;
     });
     this.bump='';this.hint='';World.spawn(null);Sound.door();
     if(board)World.board(color,false,n);this.canDrive=true;
   },
   async malam1(){
-    showNightCard(1,'Cicilan');await this.wait(2.2);
+    showNightCard(1,'');await this.wait(2.2);
     this.reset();World.setTheme('kampung');this.money=0;this.hint='Malam 1 · Kampung  22:00';
-    await this.wait(2);Sound.tone(1200,0.3,0.15);
+    await this.wait(2);Sound.click();
     await this.say('Dina','Mas, tukang tagih tadi ke rumah lagi. Katanya minggu depan paling lambat.');
     await this.say('Raka',await this.choose(['Tenang, Mas kejar.','Bilang aja Mas lagi narik.']));
     await this.say('Raka','Lima malam. Harus ketutup.');
@@ -2064,10 +2435,10 @@ Object.assign(Story,{
     this.hint='';World.power(true);
   },
   async malam2(){
-    showNightCard(2,'Ada yang ketinggalan');await this.wait(2.2);
+    if(document.getElementById('nightCard')?.hidden)showNightCard(2,'');await this.wait(1.9);
     this.reset();World.setTheme('pasar');this.money=0;this.hint='Malam 2 · Pasar  22:30';
     const carry=Save.get()?.short||0,target=70000+carry;
-    await this.wait(2);Sound.tone(1200,0.3,0.15);
+    await this.wait(2);Sound.click();
     await this.say('Dina','Adit semalam ngigau, Mas. Katanya ada tante basah nyari tas.');
     await this.say('Raka','Ngigau doang itu. Kebanyakan nonton kali.');
 
@@ -2081,7 +2452,7 @@ Object.assign(Story,{
     await this.ride(0x3a6a3a,'Jemput Kang Deden',true,5);this.canDrive=true;
     await this.say('Kang Deden','Jangan lewat beringin kalau bisa, Ka. Motor saya mati persis di situ.');
     await this.say('Raka','Jalannya cuma itu, Kang.');
-    Sound.radio=false;Sound.door();await this.knock(10);
+    Sound.radio=false;Sound.knock();await this.knock(10);
     await this.say('Kang Deden','Ka... tadi siapa yang duduk di sebelah saya?');
     await this.say('Raka','Nggak ada siapa-siapa, Kang.');
     await this.ride('sign','Antar Kang Deden',false);World.board(null);Sound.door();
@@ -2112,9 +2483,16 @@ Object.assign(Story,{
     return this.next('Lanjut ke Malam 3',()=>this.malam3());
   },
   async next(label,go){
-    const c=await this.choose([label,'Kembali ke menu']);
-    if(c==='Kembali ke menu'){Input.playing=false;$('hud').hidden=true;return $('quit').click()}
-    World.reset();return go();
+    // Langsung tampilkan animasi ganti malam tanpa pilihan jawaban, reset posisi di balik layar hitam
+    this.canDrive=false;this.hint='';
+    Sound.noise(0,0);Sound.radio=false;Sound.heart=false;
+    await this.wait(0.5);
+    const m=/\d+/.exec(label||'');
+    Sound.riser();
+    if(m)showNightCard(m[0],'');
+    await this.wait(0.65);
+    World.reset();
+    return go();
   }
 });
 
@@ -2122,7 +2500,7 @@ Object.assign(Story,{
 Object.assign(Story,{
   async walkTo(label){
     this.walking=true;
-    await this.until(()=>{const z=World.target.position.z;this.hint=`${label}: tahan W / Gas (${Math.max(0,Math.round(-z-5))} m)`;return z>-5});
+    await this.until(()=>{const z=World.target.position.z;this.hint=`${label}: gerakkan analog / WASD (${Math.max(0,Math.round(-z-5))} m)`;return z>-5});
     this.walking=false;this.hint='';
   },
   leave(){World.ghost(null);World.foot(false);World.power(true);Sound.door()},
@@ -2132,7 +2510,7 @@ Object.assign(Story,{
     await this.ride('sign','Antar '+name,false);World.board(null);Sound.door();this.fare(n,price);
   },
   async malam3(){
-    showNightCard(3,'Bensin dan pohon tumbang');await this.wait(2.2);
+    if(document.getElementById('nightCard')?.hidden)showNightCard(3,'');await this.wait(1.9);
     this.reset();World.setTheme('kuburan');this.money=0;this.hint='Malam 3 · Kuburan  23:00';
     const target=90000+(Save.get()?.short||0);
     await this.wait(2);
@@ -2199,10 +2577,10 @@ Object.assign(Story,{
     await this.ride('sign','Antar penumpang',false);World.board(null);Sound.door();this.fare(5);
   },
   async malam4(){
-    showNightCard(4,'Di dalam angkot');await this.wait(2.2);
+    if(document.getElementById('nightCard')?.hidden)showNightCard(4,'');await this.wait(1.9);
     this.reset();World.setTheme('desa');this.money=0;this.hint='Malam 4 · Desa  23:30';
     const target=100000+(Save.get()?.short||0);
-    await this.wait(2);Sound.tone(1200,0.3,0.15);
+    await this.wait(2);Sound.click();
     await this.say('Dina','Mas, ada ibu-ibu nunggu di depan rumah. Namanya Bu Ratna. Nanyain Mas.');
     World.spawn(0x7a6a8a,6);
     await this.say('Bu Ratna',"Anak saya terakhir kirim pesan: 'Aku udah naik angkot kuning, Bu.'");
@@ -2244,11 +2622,12 @@ Object.assign(Story,{
     await this.say('Raka','Maksudnya apa? Bapak saya kenapa?!');
     await this.say('Laras','Besok. Jam dua. Jemput saya.');
     paint('muka');Sound.scream();Sound.crash();await this.wait(2);paint(' ');await this.wait(2);
-    Sound.heart=false;Sound.noise(0,0);World.reset();paint();
+    Sound.heart=false;Sound.noise(0,0);paint();
+    // Jangan teleport sebelum animasi Malam 5 muncul!
     await this.say('Raka','Satu malam lagi. Cicilan lunas... terus udah.');
 
     const short=Math.max(0,target-this.money);
-    Save.set({night:5,short});
+    Save.set({night:5,short});if(typeof unlockSkip==='function')unlockSkip();
     await this.say('Narasi',`Setoran ${rp(this.money)} dari ${rp(target)}. ${short?'Kurang '+rp(short)+'.':'Lunas.'} Tersimpan.`);
     return this.next('Lanjut ke Malam 5',()=>this.act1());
   }
@@ -2257,8 +2636,24 @@ Object.assign(Story,{
 // === menu.js ===
 const $=id=>document.getElementById(id);
 const ENDINGS={bad:'Tarikan Terakhir',true:'Warung Kopi',secret:'Antar Sampai Rumah'};
+function hasUnlockedSkip(){
+  try{
+    if(localStorage.getItem('tt-unlocked-skip')==='1')return true;
+    const s=Save.get();if(s&&s.night>=5)return true;
+    const e=JSON.parse(localStorage.getItem('tt-endings'))||[];if(e.length>0)return true;
+  }catch(e){}
+  return false;
+}
+function syncSkipLock(){
+  const unlocked=hasUnlockedSkip();
+  const btn=$('skip-btn'),lock=$('skip-lock');
+  if(btn){btn.disabled=!unlocked;btn.setAttribute('aria-disabled',unlocked?'false':'true');btn.classList.toggle('is-locked',!unlocked);btn.title=unlocked?'Pilih malam untuk dimainkan':'Terkunci — capai Malam 5 terlebih dahulu'}
+  if(lock)lock.hidden=unlocked;
+}
+function unlockSkip(){try{localStorage.setItem('tt-unlocked-skip','1')}catch(e){}syncSkipLock()}
 function show(id){
-  if(id==='skip'){const s=Save.get();$('cont').hidden=!s;if(s){$('cont').dataset.act={1:0,2:4,3:5,4:6,5:1}[s.night]??1;$('cont').textContent=`Lanjutkan simpanan: Malam ${s.night}${s.short?' (kurang '+rp(s.short)+')':''}`}}
+  syncSkipLock();
+  if(id==='skip'){if(!hasUnlockedSkip())return;const s=Save.get();$('cont').hidden=!s;if(s){$('cont').dataset.act={1:0,2:4,3:5,4:6,5:1}[s.night]??1;$('cont').textContent=`Lanjutkan simpanan: Malam ${s.night}${s.short?' (kurang '+rp(s.short)+')':''}`}}
   document.querySelectorAll('.screen').forEach(s=>s.classList.toggle('on',s.id===(id==='menu'&&paused?'pause':id)));
   if(id==='ending'){
     let got=[];try{got=JSON.parse(localStorage.getItem('tt-endings'))||[]}catch(e){}
@@ -2282,13 +2677,13 @@ function startGame(from=0){
 function pause(){
   if(!Input.playing)return;
   paused=true;Input.playing=false;Input.held={};$('hud').hidden=true;
-  window.speechSynthesis?.cancel();Sound.ctx?.suspend();show('pause');
+  window.speechSynthesis?.cancel();Sound.pauseLoops();Sound.ctx?.suspend();show('pause');
 }
 function resume(){paused=false;show('');$('hud').hidden=false;Input.playing=true;Sound.ctx.resume();Story.speak()}
 $('start').onclick=()=>startGame();
 document.querySelectorAll('[data-act]').forEach(b=>b.onclick=()=>startGame(+b.dataset.act));
 $('back').onclick=pause;$('resume').onclick=resume;
-$('quit').onclick=()=>{paused=false;Input.playing=false;Input.held={};$('hud').hidden=true;window.speechSynthesis?.cancel();Story.reset();stopEngine();show('menu')};
+$('quit').onclick=()=>{paused=false;Input.playing=false;Input.held={};$('hud').hidden=true;window.speechSynthesis?.cancel();Story.reset();Sound.pauseLoops();stopEngine();show('menu')};
 addEventListener('keydown',e=>{if(e.code==='Escape'){if(Input.playing)pause();else if(paused)resume()}});
 document.addEventListener('visibilitychange',()=>{if(document.hidden)pause()});
 
@@ -2319,7 +2714,7 @@ if(document.getElementById('voiceTest')){
   });
 }
 
-Assets.load();applyMode();
+Assets.load();applyMode();syncSkipLock();
 let last=performance.now();
 (function loop(t){
   const dt=Math.min((t-last)/1000,0.05)||0;last=t;
@@ -2327,9 +2722,100 @@ let last=performance.now();
     if(Input.playing){
       Story.tick(dt);World.update(dt);Sound.ambient(dt);
       Sound.out.gain.value=settings.volume/100;
-      if(osc&&gain){osc.frequency.value=40+Math.abs(World.speed)*7;gain.gain.value=Story.engineOff?0:0.1}
-      $('info').textContent=`${Story.hint}${Story.money===null?'':'\nSetoran '+rp(Story.money)}\n${World.speed<0?'R ':''}${Math.round(Math.abs(World.speed)*3.6)} km/j`;
+      const onFootNow=!!(World.isFoot||Story.running||Story.walking);
+      const mp3Eng=Sound.engineMix(World.speed,!Story.engineOff&&!onFootNow);
+      if(osc&&gain){osc.frequency.value=40+Math.abs(World.speed)*7;gain.gain.value=(Story.engineOff||onFootNow||mp3Eng)?0:0.08}
+      // Mode switching: di dalam angkot vs turun jalan kaki
+      const onFoot=!!(World.isFoot||Story.running||Story.walking);
+      document.body.classList.toggle('mode-foot',onFoot);
+      document.body.classList.toggle('mode-drive',!onFoot);
+
+      // Update speedometer cluster (SVG arc + needle + digital readout)
+      const kmh=Math.round(Math.abs(World.speed)*3.6);
+      const spVal=document.getElementById('speedoVal');
+      const spNeedle=document.getElementById('speedoNeedle');
+      const spArc=document.getElementById('speedoArc');
+      const spGear=document.getElementById('speedoGear');
+      const distUI=document.getElementById('distUI');
+      const moneyUI=document.getElementById('moneyUI');
+      if(spVal)spVal.textContent=kmh;
+      if(spGear)spGear.hidden=!(World.speed<-0.2);
+      const ratio=Math.min(1,kmh/100);
+      if(spNeedle)spNeedle.setAttribute('transform',`rotate(${-122+ratio*244} 90 92)`);
+      if(spArc)spArc.setAttribute('stroke-dashoffset',String(Math.round(285*(1-ratio))));
+
+      // Extract clean distance pill from Story.hint (without showing raw km/j or setoran text)
+      const dm=/(\d+\s*m)/.exec(Story.hint||'');
+      if(distUI){distUI.hidden=!dm||onFoot;if(dm)distUI.textContent=dm[1];}
+      if(moneyUI){moneyUI.hidden=(Story.money===null)||onFoot;if(Story.money!==null)moneyUI.textContent=rp(Story.money);}
+
+      // Show only non-distance action prompt inside #info
+      const cleanHint=(Story.hint||'').split('\n').filter(l=>l.trim()&&!/^\d+\s*m$/i.test(l.trim())&&!/^Malam \d+/i.test(l.trim())).join('\n');
+      $('info').textContent=cleanHint;
+
+      // Context-sensitive E & Mesin buttons — visible ONLY when actually needed!
+      const talkOpen=!$('talk').hidden;
+      const needE=talkOpen||/\bE\b/i.test(Story.hint||'')||/Tekan E/i.test(Story.hint||'');
+      const needMesin=!!Story.engineOff||/SPASI|Mesin/i.test(Story.hint||'');
+      const btnE=document.querySelector('#touch [data-a="interact"]');
+      const btnM=document.querySelector('#touch [data-a="engine"]');
+      if(btnE){btnE.classList.toggle('is-hidden',!needE);btnE.classList.toggle('is-needed',needE&&!talkOpen);}
+      if(btnM){btnM.classList.toggle('is-hidden',onFoot||!needMesin);btnM.classList.toggle('is-needed',!onFoot&&needMesin);}
     }else World.update(0);
   }
   requestAnimationFrame(loop);
 })(last);
+
+
+// === Speedometer ticks & Analog Joystick (on-foot) ===
+(function initCustomHud(){
+  const tg=document.getElementById('speedoTicks');
+  if(tg){
+    let s='';
+    for(let i=0;i<=10;i++){
+      const a=(-122+i*24.4-90)*Math.PI/180;
+      const x1=90+Math.cos(a)*54,y1=92+Math.sin(a)*54;
+      const x2=90+Math.cos(a)*61,y2=92+Math.sin(a)*61;
+      const col=i>=8?'#ef4444':(i%2===0?'#e2e8f0':'rgba(226,232,240,0.45)');
+      s+=`<line x1="${x1.toFixed(1)}" y1="${y1.toFixed(1)}" x2="${x2.toFixed(1)}" y2="${y2.toFixed(1)}" stroke="${col}" stroke-width="${i%2===0?2.4:1.4}" stroke-linecap="round"/>`;
+    }
+    tg.innerHTML=s;
+  }
+  const joy=document.getElementById('joystick'),base=document.getElementById('joyBase'),knob=document.getElementById('joyKnob');
+  if(!joy||!base||!knob)return;
+  let activeId=null;
+  const maxR=34;
+  if(typeof Input!=='undefined'){Input.joyX=0;Input.joyY=0;}
+  function resetJoy(){
+    activeId=null;knob.style.transform='translate(0px,0px)';
+    if(typeof Input!=='undefined'){
+      Input.joyX=0;Input.joyY=0;
+      if(Input.held)Input.held.left=Input.held.right=Input.held.gas=Input.held.brake=false;
+    }
+  }
+  function updateJoy(cx,cy){
+    const r=base.getBoundingClientRect();
+    let dx=cx-(r.left+r.width/2),dy=cy-(r.top+r.height/2);
+    const dist=Math.hypot(dx,dy);
+    if(dist>maxR){dx=dx/dist*maxR;dy=dy/dist*maxR;}
+    knob.style.transform=`translate(${dx.toFixed(1)}px,${dy.toFixed(1)}px)`;
+    if(typeof Input!=='undefined'){
+      Input.joyX=dx/maxR;
+      Input.joyY=dy/maxR;
+      if(Input.held){
+        Input.held.left=dx<-8;
+        Input.held.right=dx>8;
+        Input.held.gas=dy<-8;
+        Input.held.brake=dy>8;
+      }
+    }
+  }
+  joy.addEventListener('pointerdown',e=>{e.preventDefault();e.stopPropagation();activeId=e.pointerId;joy.setPointerCapture?.(e.pointerId);updateJoy(e.clientX,e.clientY);});
+  joy.addEventListener('pointermove',e=>{if(activeId!==e.pointerId)return;e.preventDefault();e.stopPropagation();updateJoy(e.clientX,e.clientY);});
+  joy.addEventListener('pointerup',e=>{if(activeId===e.pointerId)resetJoy();});
+  joy.addEventListener('pointercancel',resetJoy);
+  joy.addEventListener('touchstart',e=>{e.preventDefault();e.stopPropagation();const t=e.changedTouches[0];if(t)updateJoy(t.clientX,t.clientY);},{passive:false});
+  joy.addEventListener('touchmove',e=>{e.preventDefault();e.stopPropagation();const t=e.changedTouches[0];if(t)updateJoy(t.clientX,t.clientY);},{passive:false});
+  joy.addEventListener('touchend',e=>{e.preventDefault();resetJoy();},{passive:false});
+  joy.addEventListener('touchcancel',resetJoy,{passive:false});
+})();

@@ -1,43 +1,350 @@
-<!doctype html><html lang="id"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
-<title>Tarikan Terakhir</title><link rel="stylesheet" href="style.css"><script>
-(function(){function show(m){var d=document.getElementById('err')||document.documentElement.appendChild(document.createElement('pre'));d.id='err';d.style.cssText='position:fixed;left:0;right:0;top:0;z-index:99;margin:0;padding:8px;background:#b3121b;color:#fff;font:12px monospace;white-space:pre-wrap';d.textContent+=m+'\n'}
-window.showErr=function(e){show(String(e&&(e.message||e)))};
-addEventListener('error',function(e){var t=e.target;if(t&&t.src)show('Gagal muat: '+t.src.split('/').pop());else if(e.message)show(e.message+' @ '+String(e.filename).split('/').pop()+':'+e.lineno)},true);
-addEventListener('unhandledrejection',function(e){show(String(e.reason&&e.reason.stack||e.reason))})})();
-</script>
-</head><body>
-<canvas id="game"></canvas>
-<section id="warn" class="screen on"><div>
-<h2>Peringatan</h2>
-<p>Game ini berisi jumpscare brutal, kilatan cahaya, suara keras mendadak, dan adegan kecelakaan. Jumpscare tidak bisa dimatikan.</p>
-<p>Jangan main kalau kamu punya penyakit jantung, epilepsi, atau gampang panik.</p>
-<button data-go="menu">Saya paham, lanjut</button></div></section>
-<section id="menu" class="screen"><div>
-<time>01:58</time><h1>Tarikan Terakhir</h1><p class="sub">Last Shift 02:00</p>
-<button id="start">Mulai</button><button data-go="skip">Lanjut cerita</button>
-<button data-go="ending">Ending</button><button data-go="settings">Settings</button></div></section>
-<section id="settings" class="screen"><div><h2>Settings</h2>
-<label>Volume<input id="volume" type="range" min="0" max="100"></label>
-<label>Sensitivitas pandangan<input id="sens" type="range" min="3" max="20"></label>
-<label>Kecerahan<input id="bright" type="range" min="60" max="220"></label>
-<label>Kontrol<select id="mode"><option value="auto">Otomatis</option><option value="pc">PC / mobilador</option><option value="mobile">Mobile</option></select></label>
-<label>Suara karakter<select id="voice"><option value="1">Nyala</option><option value="0">Mati</option></select></label>
-<button data-go="menu">Kembali</button></div></section>
-<section id="pause" class="screen"><div><h2>Pause</h2><button id="resume">Lanjutkan</button><button data-go="settings">Settings</button><button id="quit">Keluar ke menu</button></div></section>
-<section id="ending" class="screen"><div><h2>Ending</h2><ul id="list"></ul><button data-go="menu">Kembali</button></div></section>
-<section id="skip" class="screen"><div><h2>Lanjut cerita</h2><p>Loncat ke bagian cerita buat ngejar ending yang belum didapat.</p>
-<button id="cont" data-act="1" hidden></button><button data-act="0">Malam 1: Cicilan</button><button data-act="4">Malam 2: Ada yang ketinggalan</button><button data-act="5">Malam 3: Bensin dan pohon tumbang</button><button data-act="6">Malam 4: Di dalam angkot</button><button data-act="1">Malam 5: Garasi</button><button data-act="2">Malam 5: Halte beringin</button><button data-act="3">Malam 5: Mesin mati</button>
-<button data-go="menu">Kembali</button></div></section>
-<canvas id="fx" hidden></canvas>
-<div id="hud" hidden><button id="back">Pause</button><output id="info"></output><div id="mirror" hidden><i></i><i></i></div><div id="talk" hidden><b id="who"></b><p id="line"></p><small id="next">Tekan E untuk lanjut</small><div id="choices"></div></div>
-<div id="touch"><div class="pad"><button data-a="left">Kiri</button><button data-a="right">Kanan</button></div>
-<div class="pad acts"><button data-a="interact">E</button><button data-a="engine">Mesin</button><button data-a="run">Lari</button><button data-a="reverse">Mundur</button><button data-a="brake">Rem</button><button data-a="gas">Gas</button></div></div></div>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/loaders/GLTFLoader.js"></script>
-<script src="app.js"></script>
-<script>
-// Tombol Back di APK = pause / lanjut
-window.Capacitor?.Plugins?.App?.addListener('backButton',()=>dispatchEvent(new KeyboardEvent('keydown',{code:'Escape'})));
-</script>
-</body></html>
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+  <meta name="theme-color" content="#05070a">
+  <title>Tarikan Terakhir — v1.0.0</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@400;500;600;700&family=Cinzel:wght@600;700&family=JetBrains+Mono:wght@400;500;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="style.css">
+  <script>
+    (function () {
+      function show(m) {
+        var d = document.getElementById('err') || document.documentElement.appendChild(document.createElement('pre'));
+        d.id = 'err';
+        d.style.cssText = 'position:fixed;left:0;right:0;top:0;z-index:99;margin:0;padding:8px 12px;background:#8f141b;color:#fff;font:12px "JetBrains Mono",monospace;white-space:pre-wrap;border-bottom:1px solid #ff5a5a';
+        d.textContent += m + '\n';
+      }
+      window.showErr = function (e) { show(String(e && (e.message || e))); };
+      addEventListener('error', function (e) {
+        var t = e.target;
+        if (t && t.src) show('Gagal muat: ' + t.src.split('/').pop());
+        else if (e.message) show(e.message + ' @ ' + String(e.filename).split('/').pop() + ':' + e.lineno);
+      }, true);
+      addEventListener('unhandledrejection', function (e) {
+        show(String(e.reason && e.reason.stack || e.reason));
+      });
+    })();
+  </script>
+</head>
+<body>
+  <canvas id="game" aria-label="Area permainan 3D Tarikan Terakhir"></canvas>
+
+  <!-- Subtle atmospheric vignette & film grain overlay (non-blocking) -->
+  <div class="atmo-vignette" aria-hidden="true"></div>
+  <div class="atmo-grain" aria-hidden="true"></div>
+
+  <!-- Peringatan -->
+  <section id="warn" class="screen on" role="dialog" aria-labelledby="warn-title">
+    <div class="panel warn-panel">
+      <div class="warn-head">
+        <svg class="ico ico-alert" viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M12 3L2.2 20h19.6L12 3z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/>
+          <path d="M12 9.5v4.5M12 17h.01" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+        </svg>
+        <span class="eyebrow warn-eyebrow">Peringatan Konten</span>
+      </div>
+      <h2 id="warn-title" class="display-sub">Perhatian Sebelum Bermain</h2>
+      <p class="lead">Game ini mengandung jumpscare mendadak, kilatan cahaya, suara keras, dan adegan kecelakaan yang tidak dapat dinonaktifkan.</p>
+      <p class="muted-note">Tidak disarankan bagi pemain dengan kondisi jantung, epilepsi fotosensitif, atau gangguan kecemasan.</p>
+      <div class="panel-actions">
+        <button class="btn-primary" data-go="menu">
+          <span>Saya paham, lanjut</span>
+          <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14m-5-5 5 5-5 5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </button>
+      </div>
+    </div>
+  </section>
+
+  <!-- Menu Utama (PC HD Horror Layout) -->
+  <section id="menu" class="screen" aria-label="Menu utama">
+    <div class="menu-shell">
+      <header class="menu-hero">
+        <div class="shift-status">
+          <span class="live-dot" aria-hidden="true"></span>
+          <time class="shift-clock" aria-label="Waktu shift">01<span class="colon">:</span>58</time>
+          <span class="shift-label">JALUR MALAM · CIPULARANG LAMA</span>
+        </div>
+        <h1 class="game-title">Tarikan<br>Terakhir</h1>
+        <p class="sub">Last Shift · 02:00</p>
+      </header>
+
+      <nav class="menu-nav" aria-label="Navigasi menu utama">
+        <button id="start" class="nav-item nav-primary">
+          <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 5l12 7-12 7V5z" fill="currentColor"/></svg>
+          <span>Mulai</span>
+          <kbd class="keycap">Enter</kbd>
+        </button>
+        <button id="skip-btn" class="nav-item" data-go="skip" disabled aria-disabled="true" title="Capai Malam 5 untuk membuka">
+          <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h10M4 18h14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+          <span>Lanjut Cerita</span>
+          <span id="skip-lock" class="lock-tag" aria-hidden="true">M5</span>
+        </button>
+        <button class="nav-item" data-go="ending">
+          <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4h12v16l-6-3.5L6 20V4z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg>
+          <span>Ending</span>
+        </button>
+        <button class="nav-item" data-go="settings">
+          <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.08a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.08a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" fill="none" stroke="currentColor" stroke-width="1.5"/></svg>
+          <span>Settings</span>
+        </button>
+      </nav>
+
+      <footer class="menu-hints">
+        <span><kbd class="keycap">WASD / Panah</kbd> Kemudi</span>
+        <span><kbd class="keycap">E</kbd> Interaksi</span>
+        <span><kbd class="keycap">Spasi</kbd> Starter</span>
+      </footer>
+    </div>
+  </section>
+
+  <!-- Settings -->
+  <section id="settings" class="screen" role="dialog" aria-labelledby="settings-title">
+    <div class="panel">
+      <div class="panel-head">
+        <span class="eyebrow">Konfigurasi</span>
+        <h2 id="settings-title" class="display-sub">Settings</h2>
+      </div>
+      <div class="field-list">
+        <label class="field-row" for="volume">
+          <span class="field-label">Volume Audio</span>
+          <span class="range-wrap">
+            <input id="volume" type="range" min="0" max="100">
+            <output id="volume-val" class="field-val" for="volume">80%</output>
+          </span>
+        </label>
+        <label class="field-row" for="sens">
+          <span class="field-label">Sensitivitas Pandangan</span>
+          <span class="range-wrap">
+            <input id="sens" type="range" min="3" max="20">
+            <output id="sens-val" class="field-val" for="sens">8</output>
+          </span>
+        </label>
+        <label class="field-row" for="bright">
+          <span class="field-label">Kecerahan</span>
+          <span class="range-wrap">
+            <input id="bright" type="range" min="60" max="220">
+            <output id="bright-val" class="field-val" for="bright">100%</output>
+          </span>
+        </label>
+        <label class="field-row" for="mode">
+          <span class="field-label">Mode Kontrol</span>
+          <select id="mode">
+            <option value="auto">Otomatis</option>
+            <option value="pc">PC / Mobilador</option>
+            <option value="mobile">Mobile</option>
+          </select>
+        </label>
+        <label class="field-row" for="voice">
+          <span class="field-label">Suara Karakter</span>
+          <select id="voice">
+            <option value="1">Nyala</option>
+            <option value="0">Mati</option>
+          </select>
+        </label>
+      </div>
+      <div class="panel-actions">
+        <button class="btn-ghost" data-go="menu">
+          <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M19 12H5m5-5-5 5 5 5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          <span>Kembali</span>
+        </button>
+      </div>
+    </div>
+  </section>
+
+  <!-- Pause -->
+  <section id="pause" class="screen" role="dialog" aria-labelledby="pause-title">
+    <div class="panel pause-panel">
+      <div class="panel-head">
+        <span class="eyebrow">Dijeda</span>
+        <h2 id="pause-title" class="display-sub">Pause</h2>
+      </div>
+      <nav class="menu-nav compact">
+        <button id="resume" class="nav-item nav-primary">
+          <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 5l12 7-12 7V5z" fill="currentColor"/></svg>
+          <span>Lanjutkan</span>
+        </button>
+        <button class="nav-item" data-go="settings">
+          <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12 3v2m0 14v2M3 12h2m14 0h2M5.6 5.6 7 7m10 10 1.4 1.4m0-12.8L17 7M7 17l-1.4 1.4" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+          <span>Settings</span>
+        </button>
+        <button id="quit" class="nav-item nav-danger">
+          <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4M10 17l5-5-5-5M15 12H3" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          <span>Keluar ke Menu</span>
+        </button>
+      </nav>
+    </div>
+  </section>
+
+  <!-- Ending -->
+  <section id="ending" class="screen" role="dialog" aria-labelledby="ending-title">
+    <div class="panel">
+      <div class="panel-head">
+        <span class="eyebrow">Arsip</span>
+        <h2 id="ending-title" class="display-sub">Ending</h2>
+      </div>
+      <ul id="list" class="ending-list"></ul>
+      <div class="panel-actions">
+        <button class="btn-ghost" data-go="menu">
+          <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M19 12H5m5-5-5 5 5 5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          <span>Kembali</span>
+        </button>
+      </div>
+    </div>
+  </section>
+
+  <!-- Lanjut Cerita -->
+  <section id="skip" class="screen" role="dialog" aria-labelledby="skip-title">
+    <div class="panel skip-panel">
+      <div class="panel-head">
+        <span class="eyebrow">Pilih Bab</span>
+        <h2 id="skip-title" class="display-sub">Lanjut Cerita</h2>
+        <p class="muted-note">Loncat ke malam tertentu untuk mengejar ending yang belum terbuka.</p>
+      </div>
+      <button id="cont" class="btn-primary cont-btn" data-act="1" hidden></button>
+      <div class="chapter-list">
+        <button class="chapter-item" data-act="0"><span class="ch-tag">M1</span><span class="ch-title">Cicilan</span></button>
+        <button class="chapter-item" data-act="4"><span class="ch-tag">M2</span><span class="ch-title">Ada yang ketinggalan</span></button>
+        <button class="chapter-item" data-act="5"><span class="ch-tag">M3</span><span class="ch-title">Bensin dan pohon tumbang</span></button>
+        <button class="chapter-item" data-act="6"><span class="ch-tag">M4</span><span class="ch-title">Di dalam angkot</span></button>
+        <button class="chapter-item" data-act="1"><span class="ch-tag">M5</span><span class="ch-title">Garasi</span></button>
+        <button class="chapter-item" data-act="2"><span class="ch-tag">M5</span><span class="ch-title">Halte beringin</span></button>
+        <button class="chapter-item" data-act="3"><span class="ch-tag">M5</span><span class="ch-title">Mesin mati</span></button>
+      </div>
+      <div class="panel-actions">
+        <button class="btn-ghost" data-go="menu">
+          <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M19 12H5m5-5-5 5 5 5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          <span>Kembali</span>
+        </button>
+      </div>
+    </div>
+  </section>
+
+  <!-- Blood / Damage Vignette Overlay -->
+  <div id="bloodVignette" aria-hidden="true"></div>
+
+  <!-- Cinematic Night Card -->
+  <div id="nightCard" hidden aria-live="polite">
+    <div class="nc-grain" aria-hidden="true"></div>
+    <div class="nc-eyebrow">TARIKAN TERAKHIR · ARSIP MALAM</div>
+    <div id="ncTitle">MALAM KE-1</div>
+    <div class="nc-rule" aria-hidden="true"></div>
+    <div id="ncSub" hidden></div>
+  </div>
+
+  <!-- Jumpscare / Effects Canvas -->
+  <canvas id="fx" hidden></canvas>
+
+  <!-- In-Game HUD -->
+  <div id="hud" hidden>
+    <button id="back" class="hud-btn" aria-label="Pause permainan">
+      <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="5" width="4" height="14" rx="1" fill="currentColor"/><rect x="14" y="5" width="4" height="14" rx="1" fill="currentColor"/></svg>
+      <span>Pause</span>
+      <kbd class="keycap">ESC</kbd>
+    </button>
+
+    <output id="info" aria-live="polite"></output>
+
+    <!-- Automotive Speedometer + Distance Cluster -->
+    <div id="speedoUI" aria-label="Speedometer">
+      <svg class="speedo-svg" viewBox="0 0 180 112" aria-hidden="true">
+        <defs>
+          <linearGradient id="spGrad" x1="0%" y1="100%" x2="100%" y2="0%">
+            <stop offset="0%" stop-color="#38bdf8"/>
+            <stop offset="58%" stop-color="#f59e0b"/>
+            <stop offset="100%" stop-color="#ef4444"/>
+          </linearGradient>
+        </defs>
+        <path class="sp-track" d="M 22 96 A 68 68 0 1 1 158 96" fill="none" stroke="rgba(255,255,255,0.14)" stroke-width="11" stroke-linecap="round"/>
+        <path id="speedoArc" d="M 22 96 A 68 68 0 1 1 158 96" fill="none" stroke="url(#spGrad)" stroke-width="11" stroke-linecap="round" stroke-dasharray="285" stroke-dashoffset="285"/>
+        <g id="speedoTicks"></g>
+        <g id="speedoNeedle" transform="rotate(-122 90 92)">
+          <line x1="90" y1="92" x2="90" y2="42" stroke="#ef4444" stroke-width="3.2" stroke-linecap="round"/>
+          <circle cx="90" cy="92" r="7" fill="#111827" stroke="#f5f5f4" stroke-width="2.2"/>
+        </g>
+      </svg>
+      <div class="speedo-readout">
+        <span id="speedoGear" hidden>R</span>
+        <strong id="speedoVal">0</strong>
+        <small>km/j</small>
+      </div>
+      <div class="speedo-meta">
+        <span id="distUI" hidden>0 m</span>
+        <span id="moneyUI" hidden>Rp0</span>
+      </div>
+    </div>
+
+    <div id="mirror" hidden aria-hidden="true"><i></i><i></i></div>
+
+    <div id="talk" hidden role="region" aria-live="polite">
+      <b id="who"></b>
+      <p id="line"></p>
+      <small id="next">Tekan <kbd class="keycap keycap-inline">E</kbd> untuk lanjut</small>
+      <div id="choices"></div>
+    </div>
+
+    <div id="touch" aria-label="Kontrol sentuh">
+      <div id="joystick" aria-label="Analog jalan" role="application">
+        <div id="joyBase">
+          <div id="joyKnob"></div>
+        </div>
+      </div>
+
+      <div class="pad pad-steer">
+        <button data-a="left" aria-label="Belok kiri">
+          <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 6l-6 6 6 6" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          <span>Kiri</span>
+        </button>
+        <button data-a="right" aria-label="Belok kanan">
+          <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          <span>Kanan</span>
+        </button>
+      </div>
+      <div class="pad acts">
+        <button data-a="interact" class="act-accent">E</button>
+        <button data-a="engine">Mesin</button>
+        <button data-a="run">Lari</button>
+        <button data-a="reverse">Mundur</button>
+        <button data-a="brake" class="act-brake">Rem</button>
+        <button data-a="gas" class="act-gas">Gas</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Fixed version badge (bottom-right) -->
+  <div id="version-badge" aria-label="Versi aplikasi">v1.0.0</div>
+
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/loaders/GLTFLoader.js"></script>
+  <script src="app.js"></script>
+  <script>
+    // Sync live numeric readouts for settings sliders
+    (function () {
+      const bind = (id, fmt) => {
+        const el = document.getElementById(id);
+        const out = document.getElementById(id + '-val');
+        if (!el || !out) return;
+        const sync = () => { out.textContent = fmt(el.value); };
+        el.addEventListener('input', sync);
+        sync();
+      };
+      bind('volume', v => v + '%');
+      bind('sens', v => v);
+      bind('bright', v => v + '%');
+    })();
+    // Keyboard shortcut: Enter on warn/menu screens
+    addEventListener('keydown', function (e) {
+      if (e.code !== 'Enter') return;
+      if (document.getElementById('menu')?.classList.contains('on')) {
+        document.getElementById('start')?.click();
+      } else if (document.getElementById('warn')?.classList.contains('on')) {
+        document.querySelector('#warn [data-go="menu"]')?.click();
+      }
+    });
+    // Tombol Back di APK = pause / lanjut
+    window.Capacitor?.Plugins?.App?.addListener('backButton', () => dispatchEvent(new KeyboardEvent('keydown', { code: 'Escape' })));
+  </script>
+</body>
+</html>
