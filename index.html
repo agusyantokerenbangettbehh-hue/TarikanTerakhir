@@ -1,0 +1,43 @@
+<!doctype html><html lang="id"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<title>Tarikan Terakhir</title><link rel="stylesheet" href="style.css"><script>
+(function(){function show(m){var d=document.getElementById('err')||document.documentElement.appendChild(document.createElement('pre'));d.id='err';d.style.cssText='position:fixed;left:0;right:0;top:0;z-index:99;margin:0;padding:8px;background:#b3121b;color:#fff;font:12px monospace;white-space:pre-wrap';d.textContent+=m+'\n'}
+window.showErr=function(e){show(String(e&&(e.message||e)))};
+addEventListener('error',function(e){var t=e.target;if(t&&t.src)show('Gagal muat: '+t.src.split('/').pop());else if(e.message)show(e.message+' @ '+String(e.filename).split('/').pop()+':'+e.lineno)},true);
+addEventListener('unhandledrejection',function(e){show(String(e.reason&&e.reason.stack||e.reason))})})();
+</script>
+</head><body>
+<canvas id="game"></canvas>
+<section id="warn" class="screen on"><div>
+<h2>Peringatan</h2>
+<p>Game ini berisi jumpscare brutal, kilatan cahaya, suara keras mendadak, dan adegan kecelakaan. Jumpscare tidak bisa dimatikan.</p>
+<p>Jangan main kalau kamu punya penyakit jantung, epilepsi, atau gampang panik.</p>
+<button data-go="menu">Saya paham, lanjut</button></div></section>
+<section id="menu" class="screen"><div>
+<time>01:58</time><h1>Tarikan Terakhir</h1><p class="sub">Last Shift 02:00</p>
+<button id="start">Mulai</button><button data-go="skip">Lanjut cerita</button>
+<button data-go="ending">Ending</button><button data-go="settings">Settings</button></div></section>
+<section id="settings" class="screen"><div><h2>Settings</h2>
+<label>Volume<input id="volume" type="range" min="0" max="100"></label>
+<label>Sensitivitas pandangan<input id="sens" type="range" min="3" max="20"></label>
+<label>Kecerahan<input id="bright" type="range" min="60" max="220"></label>
+<label>Kontrol<select id="mode"><option value="auto">Otomatis</option><option value="pc">PC / mobilador</option><option value="mobile">Mobile</option></select></label>
+<label>Suara karakter<select id="voice"><option value="1">Nyala</option><option value="0">Mati</option></select></label>
+<button data-go="menu">Kembali</button></div></section>
+<section id="pause" class="screen"><div><h2>Pause</h2><button id="resume">Lanjutkan</button><button data-go="settings">Settings</button><button id="quit">Keluar ke menu</button></div></section>
+<section id="ending" class="screen"><div><h2>Ending</h2><ul id="list"></ul><button data-go="menu">Kembali</button></div></section>
+<section id="skip" class="screen"><div><h2>Lanjut cerita</h2><p>Loncat ke bagian cerita buat ngejar ending yang belum didapat.</p>
+<button id="cont" data-act="1" hidden></button><button data-act="0">Malam 1: Cicilan</button><button data-act="4">Malam 2: Ada yang ketinggalan</button><button data-act="5">Malam 3: Bensin dan pohon tumbang</button><button data-act="6">Malam 4: Di dalam angkot</button><button data-act="1">Malam 5: Garasi</button><button data-act="2">Malam 5: Halte beringin</button><button data-act="3">Malam 5: Mesin mati</button>
+<button data-go="menu">Kembali</button></div></section>
+<canvas id="fx" hidden></canvas>
+<div id="hud" hidden><button id="back">Pause</button><output id="info"></output><div id="mirror" hidden><i></i><i></i></div><div id="talk" hidden><b id="who"></b><p id="line"></p><small id="next">Tekan E untuk lanjut</small><div id="choices"></div></div>
+<div id="touch"><div class="pad"><button data-a="left">Kiri</button><button data-a="right">Kanan</button></div>
+<div class="pad acts"><button data-a="interact">E</button><button data-a="engine">Mesin</button><button data-a="run">Lari</button><button data-a="reverse">Mundur</button><button data-a="brake">Rem</button><button data-a="gas">Gas</button></div></div></div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/loaders/GLTFLoader.js"></script>
+<script src="app.js"></script>
+<script>
+// Tombol Back di APK = pause / lanjut
+window.Capacitor?.Plugins?.App?.addListener('backButton',()=>dispatchEvent(new KeyboardEvent('keydown',{code:'Escape'})));
+</script>
+</body></html>
